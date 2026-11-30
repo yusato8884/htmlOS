@@ -367,13 +367,23 @@
     Array.from(set).sort().forEach(visit);
     return out;
   }
-  async function reach(target, each) {
+  // opt.timeout（7.4.1、起動のとき）: unit が決めた時間（ミリ秒）たっても起動し終わらなければ、待つのをやめて次へ進む（起動はそのまま続く）
+  //   opt.onwait(u): 1.5 秒たっても終わらないとき、何を待っているかを知らせる
+  async function reach(target, each, opt) {
     const seq = order(closure(target));
     for (const n of seq) {
       const u = units.get(n), was = isActive(n);
-      let ok = false;
-      try { ok = await start(n); } catch (e) { ilog(e.message, 3); }
-      if (each && !was && u.type !== 'target') await each(u, ok);
+      let ok = false, why = null, t1 = null, t2 = null;
+      try {
+        const p = start(n);
+        if (opt && opt.timeout && u.type !== 'target') {
+          if (opt.onwait) t1 = setTimeout(() => { try { opt.onwait(u); } catch (e) { /* 表示できなくても続ける */ } }, 1500);
+          ok = await Promise.race([p, new Promise(r => { t2 = setTimeout(() => { why = 'timeout'; r(false); }, opt.timeout); })]);
+          if (why) ilog(u.desc + '（' + n + '）が ' + Math.round(opt.timeout / 1000) + ' 秒たっても起動しないので、待たずに先へ進みます', 3);
+        } else ok = await p;
+      } catch (e) { ilog(e.message, 3); }
+      finally { clearTimeout(t1); clearTimeout(t2); }
+      if (each && !was && u.type !== 'target') await each(u, ok, why);
     }
     return seq;
   }
@@ -395,7 +405,7 @@
     resetFailed(n) { (n ? [norm(n)] : Array.from(state.keys())).forEach(k => { const s = state.get(k); if (s && s.active === 'failed') { s.active = 'inactive'; s.sub = 'dead'; s.result = null; s.restarts = []; } }); },
     defaultTarget: () => (OS.config.get('bootMode', 'gui') === 'cui' ? 'multi-user.target' : 'graphical.target'),
     // 起動: ターゲットまで unit を順に起動する。each(unit, ok) は起動ログを出すのに使う
-    async boot(target, each) { ilog('htmlOS ' + OS.version + ' を起動しています（' + target + '）'); return reach(target, each); },
+    async boot(target, each, opt) { ilog('htmlOS ' + OS.version + ' を起動しています（' + target + '）'); return reach(target, each, opt); },
     // 終了: 動いている unit を起動と逆の順に止める。止めたものの説明を返す
     async shutdown() {
       ilog('システムを終了します');

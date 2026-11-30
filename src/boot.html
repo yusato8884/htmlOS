@@ -147,10 +147,13 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   var HDD_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', pdf: 'application/pdf', zip: 'application/zip' };
   function idb(mode, fn) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open('htmlos', 1);
+      var r; try { r = indexedDB.open('htmlos', 1); } catch (e) { rej(e); return; }
+      var tm = setTimeout(function () { rej(new Error('IndexedDB（htmlos）が開けません')); }, 5000); // 7.4.1: 開けないまま止まらないように
       r.onupgradeneeded = function () { r.result.createObjectStore('handles'); };
-      r.onerror = function () { rej(r.error); };
+      r.onerror = function () { clearTimeout(tm); rej(r.error); };
+      r.onblocked = function () { clearTimeout(tm); rej(new Error('ほかのタブが使っています')); };
       r.onsuccess = function () {
+        clearTimeout(tm);
         var db = r.result, tx = db.transaction('handles', mode), q = fn(tx.objectStore('handles'));
         tx.oncomplete = function () { db.close(); res(q && q.result); };
         tx.onerror = tx.onabort = function () { db.close(); rej(tx.error); };
@@ -169,7 +172,9 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   // 読み書きの許可。ask=true なら、まだのときに許可を求める（これもユーザーの操作の中で呼ぶ）
   HDD.allowed = async function (h, ask) {
     var o = { mode: 'readwrite' };
-    try { if ((await h.queryPermission(o)) === 'granted') return true; } catch (e) { return false; }
+    // 7.4.1: 管理されている端末などで queryPermission が返ってこないことがあるので、5 秒で「許可なし」にする
+    var tm = null;
+    try { if ((await Promise.race([h.queryPermission(o), new Promise(function (r) { tm = setTimeout(function () { r('timeout'); }, 5000); })])) === 'granted') return true; } catch (e) { return false; } finally { clearTimeout(tm); }
     if (!ask) return false;
     try { return (await h.requestPermission(o)) === 'granted'; } catch (e) { return false; }
   };

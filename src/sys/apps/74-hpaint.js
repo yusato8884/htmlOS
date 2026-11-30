@@ -107,14 +107,16 @@
         const i0 = (y0 * w + x0) * 4, tr = d[i0], tg = d[i0 + 1], tbb = d[i0 + 2];
         const nr = parseInt(color.slice(1, 3), 16), ng = parseInt(color.slice(3, 5), 16), nb = parseInt(color.slice(5, 7), 16);
         if (Math.abs(tr - nr) + Math.abs(tg - ng) + Math.abs(tbb - nb) < 4) return;
-        const match = i => Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tbb) < 48;
+        // 7.4.1: 塗った点を覚えておく。新しい色が元の色に近い（差が 4〜47）と、塗った点がまた「同じ色」になって終わらず、タブが固まっていた
+        const seen = new Uint8Array(w * hh);
+        const match = i => !seen[i >> 2] && Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tbb) < 48;
         const stack = [x0, y0];
         while (stack.length) {
           const y = stack.pop(); let x = stack.pop();
           while (x > 0 && match((y * w + x - 1) * 4)) x--;
           let up = false, down = false;
           for (; x < w && match((y * w + x) * 4); x++) {
-            const i = (y * w + x) * 4; d[i] = nr; d[i + 1] = ng; d[i + 2] = nb; d[i + 3] = 255;
+            const i = (y * w + x) * 4; d[i] = nr; d[i + 1] = ng; d[i + 2] = nb; d[i + 3] = 255; seen[i >> 2] = 1;
             if (y > 0) { const m = match(i - w * 4); if (m && !up) stack.push(x, y - 1); up = m; }
             if (y < hh - 1) { const m = match(i + w * 4); if (m && !down) stack.push(x, y + 1); down = m; }
           }

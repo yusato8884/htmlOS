@@ -3459,14 +3459,16 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         const i0 = (y0 * w + x0) * 4, tr = d[i0], tg = d[i0 + 1], tbb = d[i0 + 2];
         const nr = parseInt(color.slice(1, 3), 16), ng = parseInt(color.slice(3, 5), 16), nb = parseInt(color.slice(5, 7), 16);
         if (Math.abs(tr - nr) + Math.abs(tg - ng) + Math.abs(tbb - nb) < 4) return;
-        const match = i => Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tbb) < 48;
+        // 7.4.1: 塗った点を覚えておく。新しい色が元の色に近い（差が 4〜47）と、塗った点がまた「同じ色」になって終わらず、タブが固まっていた
+        const seen = new Uint8Array(w * hh);
+        const match = i => !seen[i >> 2] && Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tbb) < 48;
         const stack = [x0, y0];
         while (stack.length) {
           const y = stack.pop(); let x = stack.pop();
           while (x > 0 && match((y * w + x - 1) * 4)) x--;
           let up = false, down = false;
           for (; x < w && match((y * w + x) * 4); x++) {
-            const i = (y * w + x) * 4; d[i] = nr; d[i + 1] = ng; d[i + 2] = nb; d[i + 3] = 255;
+            const i = (y * w + x) * 4; d[i] = nr; d[i + 1] = ng; d[i + 2] = nb; d[i + 3] = 255; seen[i >> 2] = 1;
             if (y > 0) { const m = match(i - w * 4); if (m && !up) stack.push(x, y - 1); up = m; }
             if (y < hh - 1) { const m = match(i + w * 4); if (m && !down) stack.push(x, y + 1); down = m; }
           }
@@ -8895,13 +8897,23 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     Array.from(set).sort().forEach(visit);
     return out;
   }
-  async function reach(target, each) {
+  // opt.timeout（7.4.1、起動のとき）: unit が決めた時間（ミリ秒）たっても起動し終わらなければ、待つのをやめて次へ進む（起動はそのまま続く）
+  //   opt.onwait(u): 1.5 秒たっても終わらないとき、何を待っているかを知らせる
+  async function reach(target, each, opt) {
     const seq = order(closure(target));
     for (const n of seq) {
       const u = units.get(n), was = isActive(n);
-      let ok = false;
-      try { ok = await start(n); } catch (e) { ilog(e.message, 3); }
-      if (each && !was && u.type !== 'target') await each(u, ok);
+      let ok = false, why = null, t1 = null, t2 = null;
+      try {
+        const p = start(n);
+        if (opt && opt.timeout && u.type !== 'target') {
+          if (opt.onwait) t1 = setTimeout(() => { try { opt.onwait(u); } catch (e) { /* 表示できなくても続ける */ } }, 1500);
+          ok = await Promise.race([p, new Promise(r => { t2 = setTimeout(() => { why = 'timeout'; r(false); }, opt.timeout); })]);
+          if (why) ilog(u.desc + '（' + n + '）が ' + Math.round(opt.timeout / 1000) + ' 秒たっても起動しないので、待たずに先へ進みます', 3);
+        } else ok = await p;
+      } catch (e) { ilog(e.message, 3); }
+      finally { clearTimeout(t1); clearTimeout(t2); }
+      if (each && !was && u.type !== 'target') await each(u, ok, why);
     }
     return seq;
   }
@@ -8923,7 +8935,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     resetFailed(n) { (n ? [norm(n)] : Array.from(state.keys())).forEach(k => { const s = state.get(k); if (s && s.active === 'failed') { s.active = 'inactive'; s.sub = 'dead'; s.result = null; s.restarts = []; } }); },
     defaultTarget: () => (OS.config.get('bootMode', 'gui') === 'cui' ? 'multi-user.target' : 'graphical.target'),
     // 起動: ターゲットまで unit を順に起動する。each(unit, ok) は起動ログを出すのに使う
-    async boot(target, each) { ilog('htmlOS ' + OS.version + ' を起動しています（' + target + '）'); return reach(target, each); },
+    async boot(target, each, opt) { ilog('htmlOS ' + OS.version + ' を起動しています（' + target + '）'); return reach(target, each, opt); },
     // 終了: 動いている unit を起動と逆の順に止める。止めたものの説明を返す
     async shutdown() {
       ilog('システムを終了します');
@@ -13035,6 +13047,13 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       done++; bar.style.width = Math.min(100, done / total * 100) + '%'; msg.textContent = s;
       await sleep(85);
     };
+    // 7.4.1: 終わらない処理で起動が止まらないように。時間がかかっているときは [ WAIT ] で何を待っているかを出し、決めた時間を過ぎたら FAILED にして先へ進む
+    const waitFor = async (what, p, ms) => {
+      let tm1 = null, tm2 = null;
+      tm1 = setTimeout(() => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + what + '…', 'dim'); msg.textContent = what + '…'; }, 1500);
+      try { return await Promise.race([p, new Promise((_, rej) => { tm2 = setTimeout(() => rej(Object.assign(new Error(what + ' が ' + Math.round(ms / 1000) + ' 秒たっても終わらないので、飛ばしました'), { timeout: true })), ms); })]); }
+      finally { clearTimeout(tm1); clearTimeout(tm2); }
+    };
     tty.println((OS.imode ? 'htmlOS i ' + OS.version : OS.name + ' (' + OS.version + ')') + (OS.safe ? '（セーフモード）' : '') + ' を起動しています…');
     await sleep(120);
     if (base.idb) base.onerror = (what, e) => { if (OS.notify && OS.htui && OS.htui.user) OS.notify({ app: 'HDD2', icon: 'archive', title: 'HDD2 に書き込めませんでした', body: what + ': ' + ((e && e.message) || e) }); else console.warn('[hdd2]', what, e); };
@@ -13053,18 +13072,18 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     if (!fs.exists('/mnt')) fs.mkdir('/mnt');
     // HDD1: 前に使ったフォルダの許可が残っていれば /mnt/hdd1 に接続する（許可が要るときは hFile の「HDD1」から）
     if (!base.disk && HD.supported) {
-      try { const r = await hdd.auto(); if (r) await step('HDD1（' + r.name + '）を ' + HDD_AT + ' にマウントしました'); else if (hdd.waiting) await step('HDD1（' + hdd.waiting + '）: 使う許可を待っています（hFile の HDD1 か、jsh の mount hdd1 で接続）'); }
+      try { const r = await waitFor('HDD1 を確かめています', hdd.auto(), 60000); if (r) await step('HDD1（' + r.name + '）を ' + HDD_AT + ' にマウントしました'); else if (hdd.waiting) await step('HDD1（' + hdd.waiting + '）: 使う許可を待っています（hFile の HDD1 か、jsh の mount hdd1 で接続）'); }
       catch (e) { await step('HDD1: ' + e.message, true); }
     }
     // HDD3・RAID（7.0）
     if (OS.storage && !OS.imode && !OS.live) {
-      try { for (const r of await OS.storage.boot()) await step(r.msg, r.fail); }
+      try { for (const r of await waitFor('HDD3・RAID を確かめています', OS.storage.boot(), 60000)) await step(r.msg, r.fail); }
       catch (e) { await step('ストレージ: ' + e.message, true); }
     }
     OS.mode = mode;
     // init（PID 1）: マルチユーザーのターゲットまでサービスを順に起動する（GUI のサービスは HTUi を出したあと）
     if (OS.init) {
-      try { await OS.init.boot('multi-user.target', async (u, ok) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : 'を起動できませんでした'), !ok); }); }
+      try { await OS.init.boot('multi-user.target', async (u, ok, why) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : why === 'timeout' ? 'が 15 秒たっても起動しないので、飛ばしました' : 'を起動できませんでした'), !ok); }, { timeout: 15000, onwait: u => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + u.desc + '（' + u.name + '）を起動しています…', 'dim'); msg.textContent = u.desc + 'を起動しています…'; } }); }
       catch (e) { await step('init: ' + e.message, true); }
     }
     await step(mode === 'gui' ? (OS.htui && OS.htui.sdk ? OS.htui.sdk.full : 'HTUi') + ' を起動します' : 'tty1 を起動します');
@@ -18565,7 +18584,7 @@ div.hk-al-main{cursor:default}
 (function () {
   'use strict';
   // コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）、描画エンジン HTUi SDK は惑星の名前（2 = Jupiter、3.0 = Venus）
-  var MEDIA_VERSION = '7.4.0', MEDIA_BUILD = '69', MEDIA_CODENAME = 'Polaris';
+  var MEDIA_VERSION = '7.4.1', MEDIA_BUILD = '70', MEDIA_CODENAME = 'Polaris';
   var BOOT = window.BOOT = {};
   var P = 'htmlos:';
 
@@ -18623,10 +18642,13 @@ div.hk-al-main{cursor:default}
   var HDD_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', pdf: 'application/pdf', zip: 'application/zip' };
   function idb(mode, fn) {
     return new Promise(function (res, rej) {
-      var r = indexedDB.open('htmlos', 1);
+      var r; try { r = indexedDB.open('htmlos', 1); } catch (e) { rej(e); return; }
+      var tm = setTimeout(function () { rej(new Error('IndexedDB（htmlos）が開けません')); }, 5000); // 7.4.1: 開けないまま止まらないように
       r.onupgradeneeded = function () { r.result.createObjectStore('handles'); };
-      r.onerror = function () { rej(r.error); };
+      r.onerror = function () { clearTimeout(tm); rej(r.error); };
+      r.onblocked = function () { clearTimeout(tm); rej(new Error('ほかのタブが使っています')); };
       r.onsuccess = function () {
+        clearTimeout(tm);
         var db = r.result, tx = db.transaction('handles', mode), q = fn(tx.objectStore('handles'));
         tx.oncomplete = function () { db.close(); res(q && q.result); };
         tx.onerror = tx.onabort = function () { db.close(); rej(tx.error); };
@@ -18645,7 +18667,9 @@ div.hk-al-main{cursor:default}
   // 読み書きの許可。ask=true なら、まだのときに許可を求める（これもユーザーの操作の中で呼ぶ）
   HDD.allowed = async function (h, ask) {
     var o = { mode: 'readwrite' };
-    try { if ((await h.queryPermission(o)) === 'granted') return true; } catch (e) { return false; }
+    // 7.4.1: 管理されている端末などで queryPermission が返ってこないことがあるので、5 秒で「許可なし」にする
+    var tm = null;
+    try { if ((await Promise.race([h.queryPermission(o), new Promise(function (r) { tm = setTimeout(function () { r('timeout'); }, 5000); })])) === 'granted') return true; } catch (e) { return false; } finally { clearTimeout(tm); }
     if (!ask) return false;
     try { return (await h.requestPermission(o)) === 'granted'; } catch (e) { return false; }
   };

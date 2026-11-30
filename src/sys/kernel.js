@@ -1607,6 +1607,13 @@
       done++; bar.style.width = Math.min(100, done / total * 100) + '%'; msg.textContent = s;
       await sleep(85);
     };
+    // 7.4.1: 終わらない処理で起動が止まらないように。時間がかかっているときは [ WAIT ] で何を待っているかを出し、決めた時間を過ぎたら FAILED にして先へ進む
+    const waitFor = async (what, p, ms) => {
+      let tm1 = null, tm2 = null;
+      tm1 = setTimeout(() => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + what + '…', 'dim'); msg.textContent = what + '…'; }, 1500);
+      try { return await Promise.race([p, new Promise((_, rej) => { tm2 = setTimeout(() => rej(Object.assign(new Error(what + ' が ' + Math.round(ms / 1000) + ' 秒たっても終わらないので、飛ばしました'), { timeout: true })), ms); })]); }
+      finally { clearTimeout(tm1); clearTimeout(tm2); }
+    };
     tty.println((OS.imode ? 'htmlOS i ' + OS.version : OS.name + ' (' + OS.version + ')') + (OS.safe ? '（セーフモード）' : '') + ' を起動しています…');
     await sleep(120);
     if (base.idb) base.onerror = (what, e) => { if (OS.notify && OS.htui && OS.htui.user) OS.notify({ app: 'HDD2', icon: 'archive', title: 'HDD2 に書き込めませんでした', body: what + ': ' + ((e && e.message) || e) }); else console.warn('[hdd2]', what, e); };
@@ -1625,18 +1632,18 @@
     if (!fs.exists('/mnt')) fs.mkdir('/mnt');
     // HDD1: 前に使ったフォルダの許可が残っていれば /mnt/hdd1 に接続する（許可が要るときは hFile の「HDD1」から）
     if (!base.disk && HD.supported) {
-      try { const r = await hdd.auto(); if (r) await step('HDD1（' + r.name + '）を ' + HDD_AT + ' にマウントしました'); else if (hdd.waiting) await step('HDD1（' + hdd.waiting + '）: 使う許可を待っています（hFile の HDD1 か、jsh の mount hdd1 で接続）'); }
+      try { const r = await waitFor('HDD1 を確かめています', hdd.auto(), 60000); if (r) await step('HDD1（' + r.name + '）を ' + HDD_AT + ' にマウントしました'); else if (hdd.waiting) await step('HDD1（' + hdd.waiting + '）: 使う許可を待っています（hFile の HDD1 か、jsh の mount hdd1 で接続）'); }
       catch (e) { await step('HDD1: ' + e.message, true); }
     }
     // HDD3・RAID（7.0）
     if (OS.storage && !OS.imode && !OS.live) {
-      try { for (const r of await OS.storage.boot()) await step(r.msg, r.fail); }
+      try { for (const r of await waitFor('HDD3・RAID を確かめています', OS.storage.boot(), 60000)) await step(r.msg, r.fail); }
       catch (e) { await step('ストレージ: ' + e.message, true); }
     }
     OS.mode = mode;
     // init（PID 1）: マルチユーザーのターゲットまでサービスを順に起動する（GUI のサービスは HTUi を出したあと）
     if (OS.init) {
-      try { await OS.init.boot('multi-user.target', async (u, ok) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : 'を起動できませんでした'), !ok); }); }
+      try { await OS.init.boot('multi-user.target', async (u, ok, why) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : why === 'timeout' ? 'が 15 秒たっても起動しないので、飛ばしました' : 'を起動できませんでした'), !ok); }, { timeout: 15000, onwait: u => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + u.desc + '（' + u.name + '）を起動しています…', 'dim'); msg.textContent = u.desc + 'を起動しています…'; } }); }
       catch (e) { await step('init: ' + e.message, true); }
     }
     await step(mode === 'gui' ? (OS.htui && OS.htui.sdk ? OS.htui.sdk.full : 'HTUi') + ' を起動します' : 'tty1 を起動します');
