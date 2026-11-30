@@ -4,6 +4,14 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 7.4.2 の新しいところ
+
+- **hPlayer で PDF を表示**: hFS の PDF、「PCから」、「URL」の PDF を、ブラウザに入っている PDF ビューアで表示します（hFile で PDF を開いても hPlayer が開きます）
+  - 端末の設定で PDF ビューアが使えずダウンロードになるときは、ツールバーの「新しいタブ」で開けます
+  - PDF のファイルに専用のアイコン（紙の左にラベル）が付きました
+- **カーネルのメッセージに console.log・エラーを記録**: `console.log`・`console.info`・`console.debug`・`console.warn`・`console.error`、JavaScript のエラー、処理されなかった Promise の失敗を、カーネルのメッセージ（`dmesg`・`hjournal -k`）に残します。DevTools が使えない端末でも、何が起きたかを確かめられます
+  - 起動のいちばん最初から記録します（長いものは 1000 文字で切ります）
+
 ## htmlOS 7.4.1 の新しいところ
 
 - **起動が途中で止まらないように**: 起動中に時間がかかっている処理は `[ WAIT ]` で何を待っているかを出し、決めた時間を過ぎたら `[FAILED]` にして先へ進みます（サービスは 15 秒、HDD1・HDD3・RAID の確認は 60 秒）

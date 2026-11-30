@@ -20,6 +20,43 @@
   try { OS.codename = (JSON.parse(base.get('meta')) || {}).codename || (OS.version === BOOT.version ? BOOT.codename : '') || ''; } catch (e) { OS.codename = ''; }
   OS.name = BOOT.osName ? BOOT.osName(OS.version, OS.codename) : 'htmlOS ' + OS.version;
   // システムのドライブの名前（df や設定に出す）
+  // 7.4.2: console.log・警告・エラーをカーネルのメッセージ（dmesg・hjournal -k）にも残す。DevTools を使えない端末でも、何が起きたかを見られるように
+  (() => {
+    const kput = (msg, prio) => { const O = window.OS; if (!O) return; if (O.klog) O.klog(msg, prio); else (O._klog = O._klog || []).push({ t: Date.now(), msg: msg, prio: prio }); };
+    OS.kput = kput;
+    const fmt = v => {
+      if (typeof v === 'string') return v;
+      if (v instanceof Error) return v.name + ': ' + v.message;
+      if (v instanceof Node) return '<' + (v.nodeName || 'node').toLowerCase() + '>';
+      try { const s = JSON.stringify(v); return s === undefined ? String(v) : s; } catch (e) { return String(v); }
+    };
+    let busy = false;
+    [['log', 6], ['info', 6], ['debug', 7], ['warn', 4], ['error', 3]].forEach(([k, prio]) => {
+      const orig = console[k];
+      if (typeof orig !== 'function' || orig.__htmlos) return; // 再起動で 2 回目なら、もう付いている
+      const f = function (...a) {
+        try { orig.apply(console, a); } finally {
+          if (!busy) {
+            busy = true;
+            try {
+              // "%c" の書式（色）は外す。IWA の連絡（\u0001 で始まる）は載せない
+              if (typeof a[0] === 'string' && a[0].indexOf('%c') >= 0) { const n = (a[0].match(/%c/g) || []).length; a = [a[0].replace(/%c/g, '')].concat(a.slice(1 + n)); }
+              let m = a.map(fmt).join(' ');
+              if (m && m.charCodeAt(0) !== 1) { if (m.length > 1000) m = m.slice(0, 1000) + '…'; kput('console.' + k + ': ' + m, prio); }
+            } catch (e) { /* ログに残せなくても続ける */ }
+            busy = false;
+          }
+        }
+      };
+      f.__htmlos = true;
+      console[k] = f;
+    });
+    if (!window.__htmlosErr) {
+      window.__htmlosErr = true;
+      window.addEventListener('error', e => kput('JavaScript のエラー: ' + (e.message || e) + (e.filename ? '（' + e.filename.replace(/^.*\//, '') + ':' + e.lineno + (e.colno ? ':' + e.colno : '') + '）' : ''), 3));
+      window.addEventListener('unhandledrejection', e => kput('処理されなかった Promise の失敗: ' + ((e.reason && (e.reason.stack ? e.reason.name + ': ' + e.reason.message : e.reason.message)) || e.reason), 3));
+    }
+  })();
   OS.storeLabel = () => base.disk ? 'HDD1（' + base.name + '）' : base.idb ? 'HDD2（IndexedDB）' : base.ram ? 'RAMディスク' : 'LocalStorage';
 
   // ---------- DOM ヘルパー
@@ -95,6 +132,7 @@
     brush: '<path d="M4 20c3 0 5-1 5-4a3 3 0 0 0-3-3c-2 0-2 3-4 4 0 2 1 3 2 3zM9 14L20 3l1 1-11 11"/>',
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
     archive: '<rect x="3" y="4" width="18" height="5"/><path d="M5 9v11h14V9M10 13h4"/>',
+    pdf: '<path d="M8 10V3h7l4 4v14H8v-3"/><path d="M15 3v4h4"/><rect x="3" y="10" width="12" height="8" rx="1.5"/><path d="M6 14h6"/>', // 7.4.2: 紙の左にラベル
     backup: '<rect x="3" y="14" width="18" height="6.5" rx="1.5"/><path d="M12 3v8.5M8.3 6.7 12 3l3.7 3.7"/><path d="M7 17.25h.01"/>', // 7.3.1: hBackup（hArchive と分ける）
     plug: '<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/>',
     phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
@@ -157,7 +195,8 @@
     image: 'png jpg jpeg gif webp svg bmp ico avif'.split(' '),
     audio: 'mp3 wav ogg oga m4a flac aac opus'.split(' '),
     video: 'mp4 webm ogv mov m4v'.split(' '),
-    archive: 'zip tar gz tgz'.split(' ') // 7.3: hArchive で開く
+    archive: 'zip tar gz tgz'.split(' '), // 7.3: hArchive で開く
+    pdf: ['pdf'] // 7.4.2: hPlayer で開く
   };
   const MIME = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', zip: 'application/zip', gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', pdf: 'application/pdf' };
   // ファイルが変わったことを知らせる（デスクトップや hFile が表示を更新するため）。まとめて 1 回にする
@@ -1303,7 +1342,7 @@
   };
   OS.openFile = function (p) {
     const k = fs.kind(p);
-    if (k === 'image' || k === 'audio' || k === 'video') return OS.launch('hplayer', p);
+    if (k === 'image' || k === 'audio' || k === 'video' || k === 'pdf') return OS.launch('hplayer', p);
     if (k === 'html') return OS.launch('hbrowser', 'hfs:' + p);
     if (path.ext(p) === 'md' && OS.apps.hmd) return OS.launch('hmd', p);
     if (k === 'archive' && OS.apps.harchive) return OS.launch('harchive', p); // 7.3

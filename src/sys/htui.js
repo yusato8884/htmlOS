@@ -779,7 +779,7 @@
 
   // ---------- デスクトップ: ~/Desktop の中身を並べるファイル置き場（タッチモードの HTUi だけはアプリのランチャー）
   //   左上（hAqua は右上）から、ホーム・/（ルート）・ゴミ箱（HTUi と hWin）・~/Desktop のファイルの順に並ぶ
-  const KIND_COLOR = { text: '#5e5c64', html: '#e66100', image: '#2ec27e', audio: '#9141ac', video: '#c01c28', archive: '#986a44', other: '#77767b' };
+  const KIND_COLOR = { text: '#5e5c64', html: '#e66100', image: '#2ec27e', audio: '#9141ac', video: '#c01c28', archive: '#986a44', pdf: '#e01b24', other: '#77767b' };
   const deskDir = () => users.home(htui.user) + '/Desktop';
   htui.refreshApps = function () {
     if (htui.shell && htui.shell.onApps) htui.shell.onApps();

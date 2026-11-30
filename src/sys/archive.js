@@ -55,7 +55,7 @@
   // 展開したバイト列を hFS に書ける形へ。画像・音・動画・アーカイブ以外で、UTF-8 として読めるならテキストのまま
   function toContent(name, u8) {
     const k = OS.fs.kind(name), ext = path.ext(name);
-    if (ext === 'svg' || !['image', 'audio', 'video', 'archive'].includes(k)) {
+    if (ext === 'svg' || !['image', 'audio', 'video', 'archive', 'pdf'].includes(k)) {
       if (looksText(u8)) { try { return { content: utf8.decode(u8), bin: false }; } catch (e) { /* UTF-8 ではない */ } }
     }
     return { content: 'data:' + mimeOf(name) + ';base64,' + bytesToB64(u8), bin: true };

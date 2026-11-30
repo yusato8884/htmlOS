@@ -56,8 +56,7 @@
   (OS._klog || []).forEach(e => journal.log('kernel', e.msg, { t: e.t, prio: e.prio }));
   OS._klog = null;
   OS.klog = (msg, prio) => journal.log('kernel', msg, { prio: prio });
-  window.addEventListener('error', e => journal.log('kernel', 'JavaScript のエラー: ' + (e.message || e) + (e.filename ? '（' + e.filename + ':' + e.lineno + '）' : ''), { prio: 3 }));
-  window.addEventListener('unhandledrejection', e => journal.log('kernel', '処理されなかった Promise の失敗: ' + ((e.reason && e.reason.message) || e.reason), { prio: 3 }));
+  // JavaScript のエラーと console.log などは、カーネル（kernel.js の最初）が OS.klog に送る（7.4.2）
   window.addEventListener('pagehide', () => journal.save());
 
   // =====================================================================

@@ -1813,38 +1813,48 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
 })();
 </script>
 <script type="text/x-htmlos" data-path="/sys/apps/40-hplayer.js">
-/* hPlayer — メディアプレーヤー（動画・音声・画像） */
+/* hPlayer — メディアプレーヤー（動画・音声・画像・PDF） */
 (function () {
   const OS = window.OS, h = OS.h, path = OS.path, ui = OS.ui;
-  const MEDIA = ['image', 'audio', 'video'];
+  const MEDIA = ['image', 'audio', 'video', 'pdf']; // 7.4.2: PDF も（ブラウザの PDF ビューアで表示）
   OS.registerApp({
-    id: 'hplayer', name: 'hPlayer', icon: 'play', color: '#9141ac', desc: 'メディアプレーヤー',
+    id: 'hplayer', name: 'hPlayer', icon: 'play', color: '#9141ac', desc: 'メディアプレーヤー（動画・音声・画像・PDF）',
     launch(arg) {
       const fsx = OS.htui.fs, home = OS.users.home(OS.htui.user);
       const win = OS.htui.open({ title: 'hPlayer', icon: 'play', w: 620, h: 440, app: 'hplayer' });
       let cur = null, objUrl = null;
       const stage = h('div', { class: 'hp-stage' }), info = h('span', { class: 'grow' });
-      const pc = h('input', { type: 'file', accept: 'image/*,audio/*,video/*', id: 'hp-file-' + win.pid, style: 'display:none' });
+      const pc = h('input', { type: 'file', accept: 'image/*,audio/*,video/*,application/pdf,.pdf', id: 'hp-file-' + win.pid, style: 'display:none' });
       const tb = (icon, label, fn, title) => h('button', { class: 'tbtn', type: 'button', title: title || label, 'aria-label': title || label, onclick: fn }, OS.icon(icon, 16), label);
       const bPrev = tb('back', null, () => step(-1), '前のファイル'), bNext = tb('fwd', null, () => step(1), '次のファイル');
+      // PDF をブラウザの新しいタブで開く（埋め込みの PDF ビューアが使えない端末のため）
+      let pdfSrc = null;
+      const bTab = tb('share', '新しいタブ', () => { if (pdfSrc) window.open(pdfSrc, '_blank', 'noopener'); }, 'PDF をブラウザの新しいタブで開く');
+      bTab.hidden = true;
       win.body.append(
         h('div', { class: 'toolbar' },
-          tb('folder', '開く', async () => { const p = await ui.pickFile({ mode: 'open', dir: cur ? path.dir(cur) : home, kinds: MEDIA, title: 'メディアを開く' }); if (p) openPath(p); }, 'hFS のファイルを開く'),
+          tb('folder', '開く', async () => { const p = await ui.pickFile({ mode: 'open', dir: cur ? path.dir(cur) : home, kinds: MEDIA, title: 'メディア・PDF を開く' }); if (p) openPath(p); }, 'hFS のファイルを開く'),
           tb('upload', 'PCから', () => pc.click(), 'PCのファイルを保存せずに再生（閉じると消えます）'),
-          tb('globe', 'URL', async () => { const u = await ui.prompt('画像・音声・動画のURL', 'https://', { title: 'URLを開く' }); if (u && /^https?:\/\//.test(u)) show(guess(u), u, u, 'URL'); }, 'URLを直接再生（保存しません）'),
-          h('span', { class: 'sep' }), bPrev, bNext, pc),
+          tb('globe', 'URL', async () => { const u = await ui.prompt('画像・音声・動画・PDF のURL', 'https://', { title: 'URLを開く' }); if (u && /^https?:\/\//.test(u)) show(guess(u), u, u, 'URL'); }, 'URLを直接再生（保存しません）'),
+          h('span', { class: 'sep' }), bPrev, bNext, bTab, pc),
         stage, h('div', { class: 'statusbar' }, info));
 
       function guess(name) { const k = OS.fs.kind(name.split(/[?#]/)[0]); return MEDIA.includes(k) ? k : 'video'; }
-      function release() { if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; } stage.querySelectorAll('audio,video').forEach(m => { try { m.pause(); } catch (e) { /* 無視 */ } }); }
+      function release() { pdfSrc = null; bTab.hidden = true; if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = null; } stage.querySelectorAll('audio,video').forEach(m => { try { m.pause(); } catch (e) { /* 無視 */ } }); }
       function show(kind, src, label, from, lyr) {
         stage.textContent = '';
         const fail = () => { stage.textContent = ''; stage.append(h('p', { class: 'hp-note' }, label + ' を再生できませんでした。このブラウザが対応していない形式か、読み込めない場所にあります。')); };
         let el;
         if (kind === 'image') el = h('img', { src: src, alt: label });
         else if (kind === 'audio') { el = h('audio', { src: src, controls: true }); if (!lyr) stage.append(h('div', { class: 'hp-disc' }, OS.icon('audio', 40))); stage.append(h('div', null, label)); }
+        else if (kind === 'pdf') {
+          // ブラウザに入っている PDF ビューアで表示する（Chrome・Edge・Firefox など）。使えない設定だとダウンロードになるので、新しいタブで開くボタンも出す
+          el = h('iframe', { class: 'hp-pdf', src: src, title: label });
+          pdfSrc = src; bTab.hidden = false;
+        }
         else el = h('video', { src: src, controls: true });
         el.addEventListener('error', fail);
+        stage.classList.toggle('pdf', kind === 'pdf');
         stage.append(el);
         if (lyr && kind === 'audio') stage.append(h('pre', { class: 'hp-lyrics', 'aria-label': '歌詞' }, lyr));
         info.textContent = label + ' ・ ' + from;
@@ -1863,13 +1873,23 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
             const d = path.dir(p), stem = path.base(p).replace(/\.[^.]+$/, '');
             for (const n of [stem + '.txt', stem + '.lrc', 'lyrics.txt']) { try { const q = path.join(d, n); if (fsx.exists(q)) { lyr = fsx.read(q).replace(/^\[\d+:[\d.]+\]/gm, ''); break; } } catch (e) { /* 読めない */ } }
           }
+          if (k === 'pdf') {
+            // data: URL の PDF は表示できないブラウザが多いので、Blob の URL にする
+            const want = p;
+            fetch(fsx.dataURL(p)).then(r => r.arrayBuffer()).then(buf => {
+              if (cur !== want) return; // 待っているあいだに別のファイルを開いた
+              objUrl = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+              show('pdf', objUrl, path.base(p), 'hFS: ' + p);
+            }).catch(e => ui.alert(path.base(p) + ' を読み込めませんでした: ' + e.message));
+            return;
+          }
           show(k, fsx.dataURL(p), path.base(p), 'hFS: ' + p, lyr);
         } catch (e) { ui.alert(e.message); }
       }
       pc.addEventListener('change', () => {
         const f = pc.files[0]; if (!f) return;
         release(); cur = null; objUrl = URL.createObjectURL(f);
-        show(f.type.startsWith('image') ? 'image' : f.type.startsWith('audio') ? 'audio' : f.type.startsWith('video') ? 'video' : guess(f.name), objUrl, f.name, 'PCのファイル（保存していません）');
+        show(f.type.startsWith('image') ? 'image' : f.type.startsWith('audio') ? 'audio' : f.type.startsWith('video') ? 'video' : f.type === 'application/pdf' ? 'pdf' : guess(f.name), objUrl, f.name, 'PCのファイル（保存していません）');
         pc.value = '';
       });
       win.onDispose = release;
@@ -1879,7 +1899,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         const m = stage.querySelector('audio,video'), t = +arg.resume.t || 0;
         if (m && t) m.addEventListener('loadedmetadata', () => { try { m.currentTime = t; } catch (e) { /* 戻せなくてもよい */ } }, { once: true });
       } else if (typeof arg === 'string' && arg) openPath(arg);
-      else { stage.append(h('p', { class: 'hp-note' }, '「開く」で hFS 内のファイルを、「PCから」「URL」で保存せずに再生できます。大きな動画は LocalStorage に入らないので「PCから」がおすすめです。')); bPrev.disabled = bNext.disabled = true; }
+      else { stage.append(h('p', { class: 'hp-note' }, '「開く」で hFS 内のファイル（画像・音声・動画・PDF）を、「PCから」「URL」で保存せずに再生できます。大きな動画は LocalStorage に入らないので「PCから」がおすすめです。')); bPrev.disabled = bNext.disabled = true; }
       return win;
     }
   });
@@ -5109,7 +5129,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   // 展開したバイト列を hFS に書ける形へ。画像・音・動画・アーカイブ以外で、UTF-8 として読めるならテキストのまま
   function toContent(name, u8) {
     const k = OS.fs.kind(name), ext = path.ext(name);
-    if (ext === 'svg' || !['image', 'audio', 'video', 'archive'].includes(k)) {
+    if (ext === 'svg' || !['image', 'audio', 'video', 'archive', 'pdf'].includes(k)) {
       if (looksText(u8)) { try { return { content: utf8.decode(u8), bin: false }; } catch (e) { /* UTF-8 ではない */ } }
     }
     return { content: 'data:' + mimeOf(name) + ';base64,' + bytesToB64(u8), bin: true };
@@ -6837,7 +6857,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
 
   // ---------- デスクトップ: ~/Desktop の中身を並べるファイル置き場（タッチモードの HTUi だけはアプリのランチャー）
   //   左上（hAqua は右上）から、ホーム・/（ルート）・ゴミ箱（HTUi と hWin）・~/Desktop のファイルの順に並ぶ
-  const KIND_COLOR = { text: '#5e5c64', html: '#e66100', image: '#2ec27e', audio: '#9141ac', video: '#c01c28', archive: '#986a44', other: '#77767b' };
+  const KIND_COLOR = { text: '#5e5c64', html: '#e66100', image: '#2ec27e', audio: '#9141ac', video: '#c01c28', archive: '#986a44', pdf: '#e01b24', other: '#77767b' };
   const deskDir = () => users.home(htui.user) + '/Desktop';
   htui.refreshApps = function () {
     if (htui.shell && htui.shell.onApps) htui.shell.onApps();
@@ -8586,8 +8606,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   (OS._klog || []).forEach(e => journal.log('kernel', e.msg, { t: e.t, prio: e.prio }));
   OS._klog = null;
   OS.klog = (msg, prio) => journal.log('kernel', msg, { prio: prio });
-  window.addEventListener('error', e => journal.log('kernel', 'JavaScript のエラー: ' + (e.message || e) + (e.filename ? '（' + e.filename + ':' + e.lineno + '）' : ''), { prio: 3 }));
-  window.addEventListener('unhandledrejection', e => journal.log('kernel', '処理されなかった Promise の失敗: ' + ((e.reason && e.reason.message) || e.reason), { prio: 3 }));
+  // JavaScript のエラーと console.log などは、カーネル（kernel.js の最初）が OS.klog に送る（7.4.2）
   window.addEventListener('pagehide', () => journal.save());
 
   // =====================================================================
@@ -11460,6 +11479,43 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   try { OS.codename = (JSON.parse(base.get('meta')) || {}).codename || (OS.version === BOOT.version ? BOOT.codename : '') || ''; } catch (e) { OS.codename = ''; }
   OS.name = BOOT.osName ? BOOT.osName(OS.version, OS.codename) : 'htmlOS ' + OS.version;
   // システムのドライブの名前（df や設定に出す）
+  // 7.4.2: console.log・警告・エラーをカーネルのメッセージ（dmesg・hjournal -k）にも残す。DevTools を使えない端末でも、何が起きたかを見られるように
+  (() => {
+    const kput = (msg, prio) => { const O = window.OS; if (!O) return; if (O.klog) O.klog(msg, prio); else (O._klog = O._klog || []).push({ t: Date.now(), msg: msg, prio: prio }); };
+    OS.kput = kput;
+    const fmt = v => {
+      if (typeof v === 'string') return v;
+      if (v instanceof Error) return v.name + ': ' + v.message;
+      if (v instanceof Node) return '<' + (v.nodeName || 'node').toLowerCase() + '>';
+      try { const s = JSON.stringify(v); return s === undefined ? String(v) : s; } catch (e) { return String(v); }
+    };
+    let busy = false;
+    [['log', 6], ['info', 6], ['debug', 7], ['warn', 4], ['error', 3]].forEach(([k, prio]) => {
+      const orig = console[k];
+      if (typeof orig !== 'function' || orig.__htmlos) return; // 再起動で 2 回目なら、もう付いている
+      const f = function (...a) {
+        try { orig.apply(console, a); } finally {
+          if (!busy) {
+            busy = true;
+            try {
+              // "%c" の書式（色）は外す。IWA の連絡（\u0001 で始まる）は載せない
+              if (typeof a[0] === 'string' && a[0].indexOf('%c') >= 0) { const n = (a[0].match(/%c/g) || []).length; a = [a[0].replace(/%c/g, '')].concat(a.slice(1 + n)); }
+              let m = a.map(fmt).join(' ');
+              if (m && m.charCodeAt(0) !== 1) { if (m.length > 1000) m = m.slice(0, 1000) + '…'; kput('console.' + k + ': ' + m, prio); }
+            } catch (e) { /* ログに残せなくても続ける */ }
+            busy = false;
+          }
+        }
+      };
+      f.__htmlos = true;
+      console[k] = f;
+    });
+    if (!window.__htmlosErr) {
+      window.__htmlosErr = true;
+      window.addEventListener('error', e => kput('JavaScript のエラー: ' + (e.message || e) + (e.filename ? '（' + e.filename.replace(/^.*\//, '') + ':' + e.lineno + (e.colno ? ':' + e.colno : '') + '）' : ''), 3));
+      window.addEventListener('unhandledrejection', e => kput('処理されなかった Promise の失敗: ' + ((e.reason && (e.reason.stack ? e.reason.name + ': ' + e.reason.message : e.reason.message)) || e.reason), 3));
+    }
+  })();
   OS.storeLabel = () => base.disk ? 'HDD1（' + base.name + '）' : base.idb ? 'HDD2（IndexedDB）' : base.ram ? 'RAMディスク' : 'LocalStorage';
 
   // ---------- DOM ヘルパー
@@ -11535,6 +11591,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     brush: '<path d="M4 20c3 0 5-1 5-4a3 3 0 0 0-3-3c-2 0-2 3-4 4 0 2 1 3 2 3zM9 14L20 3l1 1-11 11"/>',
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8"/>',
     archive: '<rect x="3" y="4" width="18" height="5"/><path d="M5 9v11h14V9M10 13h4"/>',
+    pdf: '<path d="M8 10V3h7l4 4v14H8v-3"/><path d="M15 3v4h4"/><rect x="3" y="10" width="12" height="8" rx="1.5"/><path d="M6 14h6"/>', // 7.4.2: 紙の左にラベル
     backup: '<rect x="3" y="14" width="18" height="6.5" rx="1.5"/><path d="M12 3v8.5M8.3 6.7 12 3l3.7 3.7"/><path d="M7 17.25h.01"/>', // 7.3.1: hBackup（hArchive と分ける）
     plug: '<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3"/>',
     phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
@@ -11597,7 +11654,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     image: 'png jpg jpeg gif webp svg bmp ico avif'.split(' '),
     audio: 'mp3 wav ogg oga m4a flac aac opus'.split(' '),
     video: 'mp4 webm ogv mov m4v'.split(' '),
-    archive: 'zip tar gz tgz'.split(' ') // 7.3: hArchive で開く
+    archive: 'zip tar gz tgz'.split(' '), // 7.3: hArchive で開く
+    pdf: ['pdf'] // 7.4.2: hPlayer で開く
   };
   const MIME = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', zip: 'application/zip', gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', pdf: 'application/pdf' };
   // ファイルが変わったことを知らせる（デスクトップや hFile が表示を更新するため）。まとめて 1 回にする
@@ -12743,7 +12801,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   };
   OS.openFile = function (p) {
     const k = fs.kind(p);
-    if (k === 'image' || k === 'audio' || k === 'video') return OS.launch('hplayer', p);
+    if (k === 'image' || k === 'audio' || k === 'video' || k === 'pdf') return OS.launch('hplayer', p);
     if (k === 'html') return OS.launch('hbrowser', 'hfs:' + p);
     if (path.ext(p) === 'md' && OS.apps.hmd) return OS.launch('hmd', p);
     if (k === 'archive' && OS.apps.harchive) return OS.launch('harchive', p); // 7.3
@@ -16651,6 +16709,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
 .hp-stage audio{width:min(420px,100%)}
 .hp-lyrics{flex:1;min-height:0;width:min(520px,100%);margin:0;padding:6px 12px;overflow:auto;white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.7;text-align:center;color:#d6d8de;background:rgba(255,255,255,.04);border-radius:10px}
 .hp-stage .hp-note{text-align:center;max-width:36em}
+.hp-stage.pdf{padding:0;align-items:stretch;background:#525659}
+.hp-stage .hp-pdf{flex:1;width:100%;min-height:0;border:0;background:#525659}
 .hp-disc{width:120px;height:120px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle,#2c2e35 0 22%,#0e0f12 23% 100%);color:var(--accent);border:1px solid #33363e}
 
 /* ---- hBrowser */
@@ -18584,7 +18644,7 @@ div.hk-al-main{cursor:default}
 (function () {
   'use strict';
   // コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）、描画エンジン HTUi SDK は惑星の名前（2 = Jupiter、3.0 = Venus）
-  var MEDIA_VERSION = '7.4.1', MEDIA_BUILD = '70', MEDIA_CODENAME = 'Polaris';
+  var MEDIA_VERSION = '7.4.2', MEDIA_BUILD = '71', MEDIA_CODENAME = 'Polaris';
   var BOOT = window.BOOT = {};
   var P = 'htmlos:';
 
