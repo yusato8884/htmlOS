@@ -538,7 +538,7 @@
         case 'reboot': return n ? [] : ['i', 'safe', 'cui', 'gui'];
         case 'mount': return ['hdd1', '-p'];
         case 'umount': return n ? [] : ['hdd1'];
-        case 'pkg': if (n === 0) return ['list', 'install', 'remove']; if (pos[0] === 'remove') return OS.pkg ? OS.pkg.list() : []; return null;
+        case 'pkg': if (n === 0) return ['list', 'install', 'remove', 'search', 'get', 'update']; if (pos[0] === 'remove') return OS.pkg ? OS.pkg.list() : []; return null;
         case 'hstudio': if (n === 0) return ['tui', 'new', 'list', 'build', 'run', 'install', 'open']; if (pos[0] === 'new' && n === 1) return ['app', 'cmd', 'de']; return [];
         case 'launch': return n ? null : appIds();
         case 'unalias': return Object.keys(this.aliases);
@@ -1184,8 +1184,28 @@
       alias('studio', 'hstudio');
       def('apps', 'apps', 'アプリ一覧（ID）', () => Object.values(OS.apps).map(a => a.id.padEnd(12) + a.name + (a.pkg ? '  [' + a.pkg + ']' : '')).join('\n'));
       def('launch', 'launch アプリID [引数]', 'アプリを起動', (id, arg) => { if (!id) throw new Error('アプリIDを指定してください（apps で一覧）'); OS.launch(id, arg); });
-      def('pkg', 'pkg list|install|remove', 'パッケージ管理: pkg install ファイルかURL / pkg remove 名前.js', async (sub, target) => {
+      def('pkg', 'pkg list|install|remove|search|get|update', 'パッケージ管理: pkg install ファイルかURL / pkg remove 名前.js / pkg search [語]（hStore を探す）/ pkg get ID（hStore から入れる）/ pkg update [ID]', async (sub, target) => {
         if (!sub || sub === 'list') { const l = OS.pkg.list(); return l.length ? l.join('\n') : 'パッケージは入っていません'; }
+        // hStore のストア（8.0）
+        if (sub === 'search') {
+          if (!OS.store) throw new Error('hStore がありません');
+          const q = String(target || '').toLowerCase(), d = OS.store.installed();
+          const l = (await OS.store.catalog(true)).filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
+          return l.length ? l.map(a => a.id + '  ' + a.version + (d[a.id] ? (OS.store.cmpVer(d[a.id].version, a.version) < 0 ? '  [更新あり ' + d[a.id].version + ']' : '  [インストール済み]') : '') + '\n    ' + a.name + ' — ' + (a.desc || '')).join('\n') : '見つかりませんでした';
+        }
+        if (sub === 'get' || sub === 'update') {
+          if (!OS.store) throw new Error('hStore がありません');
+          const c = await OS.store.catalog(true);
+          const ids = sub === 'update' && !target ? (await OS.store.updates(true)).map(a => a.id) : [target];
+          if (!ids.length || ids[0] == null) return sub === 'update' ? '更新はありません' : 'pkg get ID（pkg search で探せます）';
+          const out = [];
+          for (const id of ids) {
+            const a = c.find(x => x.id === id);
+            if (!a) throw new Error(id + ': hStore にそのアプリはありません（pkg search で探せます）');
+            out.push((sub === 'update' ? '更新しました: ' : 'インストールしました: ') + await OS.store.install(a, self.user) + '（' + a.name + ' ' + a.version + '）');
+          }
+          return out.join('\n');
+        }
         if (!target) throw new Error('pkg ' + sub + ' の対象を指定してください');
         if (sub === 'install') {
           let code, name;
@@ -1193,8 +1213,8 @@
           else { code = fs.read(A(target)); name = path.base(A(target)); }
           return 'インストールしました: ' + OS.pkg.install(name, code, self.user);
         }
-        if (sub === 'remove') { OS.pkg.remove(target.endsWith('.js') ? target : target + '.js', self.user); return '削除しました: ' + target; }
-        throw new Error('pkg list | install ファイルかURL | remove 名前');
+        if (sub === 'remove') { const n = target.endsWith('.js') ? target : target + '.js'; OS.pkg.remove(n, self.user); if (OS.store) OS.store.forget(n); return '削除しました: ' + target; }
+        throw new Error('pkg list | install ファイルかURL | remove 名前 | search [語] | get ID | update [ID]');
       });
 
       def('notify', 'notify タイトル [本文]', 'HTUi に通知を出す', (title, ...body) => {

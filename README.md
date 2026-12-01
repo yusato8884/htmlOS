@@ -4,6 +4,19 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 8.0 Rigel（8.0.0）の新しいところ
+
+コードネームは **Rigel（リゲル・オリオン座）** です。
+
+- **hStore にアプリストア**: hStore の「ストア」タブで、審査に合格したアプリを探してインストール・更新できます
+  - アプリは、このリポジトリの [/hStore/](hStore/) に `hStore/<ID>/manifest.json`・`app.js`（ID は `com.example.appname` の形）で置かれています。GitHub Pages → raw.githubusercontent.com → 設定のプロキシ の順に取りに行き、sha256 を確かめてから入れます
+  - 入れたアプリに新しい版が出ると、「ストア（更新 n）」と「更新」ボタンが出ます。jsh では `pkg search [語]`・`pkg get ID`・`pkg update [ID]`
+  - これまでの「サンプル」（hBigClock・hColor）は、ストアのアプリ（`org.htmlos.hbigclock`・`org.htmlos.hcolor`）になりました
+- **HTUi Studio から hStore に申請**: ツールバーの「hStore に送信」で、manifest.json と app.js を作り、GitHub に申請の Issue を開きます。**2 週間ごと（毎月 1 日と 15 日）の審査** に合格すると、ストアに並びます。審査条件は [hStore/README.md](hStore/README.md) にあります
+- **既定の壁紙が 8.0 の「光のリボン」に**: リゲルの青白い光と、流れる青・紫・緑の光の帯の壁紙です。壁紙を自分で選んでいない人は、この壁紙になります（選んだことがある人はそのまま）
+  - 8.0 の壁紙として「リゲル（オリオン座）」と「雪原のオリオン」も追加しました。設定 → 外観 →「htmlOS 8.0 Rigel」で選べます
+- **標準のアバター画像を 10 個追加**: ねこ・ペンギン・きつね・電車・ロケット・土星・三日月・山・ひまわり・ロボット。壁紙と同じ、光と影のある絵です。設定 → ユーザー で選べます（これまでどおり、自分の画像や色も使えます）
+
 ## htmlOS 7.4.3 の新しいところ
 
 - **hBrowser のプロキシモードで、React などで作られたアプリが動くように**: Base44 で作ったアプリ（例: https://tozai-sim.base44.app ）などが、真っ白や「Page Not Found」になっていたのを直しました
@@ -443,3 +456,5 @@ python3 build.py
 7.0.0 の公開時に [SCANOSS](https://www.scanoss.com/)（scanoss-py 1.54.3、`--all-extensions`）で全ファイル（45 個）をスキャンし、既存のオープンソースコードとの一致がないことを確認しています。
 
 7.3.0 は、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-11-25〜26、「at capacity」）スキャンできなかったため、SCANOSS では確認していません。代わりに [ScanCode Toolkit](https://github.com/aboutcode-org/scancode-toolkit) 32.5.0 で全ファイル（55 個）を調べ、MIT と Yu Sato 以外のライセンス表示・著作権表示がないことを確認しています（ScanCode はファイルに書かれた表示を調べるもので、公開されているコードとの照合はしていません）。
+
+7.4.x と 8.0.0 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-11-30〜12-01、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（8.0.0 で加えた壁紙・アバター・hStore・審査ツールは、すべてこのリポジトリのために新しく書いたものです）。

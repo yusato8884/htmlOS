@@ -1,0 +1,44 @@
+{
+ "version": 1,
+ "updated": "2026-12-01",
+ "apps": [
+  {
+   "id": "org.htmlos.hbigclock",
+   "name": "hBigClock",
+   "version": "1.0.0",
+   "type": "app",
+   "app": "hbigclock",
+   "desc": "大きなデジタル時計",
+   "author": "htmlOS",
+   "license": "MIT",
+   "icon": "clock",
+   "color": "#613583",
+   "minOS": "8.0.0",
+   "permissions": [],
+   "size": 971,
+   "sha256": "84d16620f0b4b9562a19410084fb13d4d8053c4e1fa291d95dd8db454ec8fbe8",
+   "owner": "yusato8884",
+   "added": "2026-12-01",
+   "updated": "2026-12-01"
+  },
+  {
+   "id": "org.htmlos.hcolor",
+   "name": "hColor",
+   "version": "1.0.0",
+   "type": "app",
+   "app": "hcolor",
+   "desc": "色を選んで HEX / RGB を表示",
+   "author": "htmlOS",
+   "license": "MIT",
+   "icon": "image",
+   "color": "#e62d42",
+   "minOS": "8.0.0",
+   "permissions": [],
+   "size": 1014,
+   "sha256": "e9016d0600f2237f40aa723bd21dd5de18306fa7fb0fcbe888d9faca36ad5b95",
+   "owner": "yusato8884",
+   "added": "2026-12-01",
+   "updated": "2026-12-01"
+  }
+ ]
+}

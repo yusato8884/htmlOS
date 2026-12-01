@@ -46,9 +46,11 @@
             pick.addEventListener('change', async () => { try { if (pick.files[0]) { users.update(u.name, { img: await shrink(pick.files[0]) }); done(); } } catch (e) { err(e); } });
             const done = () => { OS.htui.refreshUser(); show('users'); };
             const sw = h('div', { class: 'st-swatches' }, users.colors.map(c => h('button', { class: 'st-sw' + (!u.img && u.color === c ? ' on' : ''), type: 'button', style: 'background:' + c + ';width:22px;height:22px', title: 'アバターの色 ' + c, 'aria-label': 'アバターの色 ' + c, disabled: !can, onclick: () => { users.update(u.name, { color: c, img: null }); done(); } })));
+            // 標準のアバター（7.5）
+            const avs = h('div', { class: 'st-swatches st-avatars' }, (OS.htui.avatars || []).map(a => h('button', { class: 'st-sw st-av' + (u.img === a.url ? ' on' : ''), type: 'button', style: 'background-image:url("' + a.url + '")', title: 'アバター ' + a.name, 'aria-label': 'アバター ' + a.name, disabled: !can, onclick: () => { users.update(u.name, { img: a.url }); done(); } })));
             page.append(h('div', { class: 'st-card' }, OS.htui.avatar(u, 48),
               h('div', { class: 'who' }, h('b', null, u.name + (self ? '（あなた）' : '')), h('small', null, (u.root ? 'スーパーユーザー（何でもできる。jsh の su で入る）' + (u.pw ? '' : ' ・ パスワード未設定のため su できません') : u.admin ? '管理者' : '一般ユーザー') + ' ・ ' + users.home(u.name))),
-              can ? sw : null, pick,
+              can ? sw : null, can ? avs : null, pick,
               can ? h('button', { class: 'btn small', type: 'button', onclick: () => pick.click() }, 'アバター画像') : null,
               can ? h('button', { class: 'btn small', type: 'button', onclick: async () => {
                 try {

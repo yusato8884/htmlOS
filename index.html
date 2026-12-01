@@ -1323,6 +1323,57 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       }
       return b;
     },
+    // ---- hStore への申請（8.0）。ストアのパッケージは hStore/<ID>/manifest.json と app.js
+    store: {
+      repo: 'yusato8884/htmlOS',
+      idRe: /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*){2,}$/,
+      licenses: ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'MPL-2.0', 'GPL-3.0', 'LGPL-3.0', 'CC0-1.0', 'Unlicense'],
+      perms: { network: 'インターネットに接続する', files: 'ホームの外のファイルを読み書きする', system: 'htmlOS の設定を変える' },
+      // コードから、要りそうな権限を見つける（審査ツールと同じ決まり）
+      need(code) {
+        const r = [];
+        if (/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|OS\.net\.|navigator\.sendBeacon/.test(code)) r.push('network');
+        if (/OS\.fs\.(write|rm|mkdir|mv|cp|chmod|chown)\s*\(/.test(code)) r.push('files');
+        if (/OS\.config\.set\s*\(|OS\.htui\.setPrefs\s*\(/.test(code)) r.push('system');
+        return r;
+      },
+      guide: () => 'https://github.com/yusato8884/htmlOS/blob/main/hStore/README.md'
+    },
+    // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json と app.js（ビルドしたもの）を書く
+    package(fsx, proj, info) {
+      const b = S.build(fsx, proj), m = proj.meta;
+      if (!b.ok) return b;
+      if (!S.store.idRe.test(info.id) || info.id.length > 64) throw new Error('ID は com.example.appname のような形にしてください（英小文字・数字・-、ドットで 3 つ以上）');
+      const man = { id: info.id, name: m.name, version: m.version, type: m.type, app: m.id, desc: m.desc || '', author: info.author, license: info.license,
+        icon: m.icon, color: m.color, permissions: info.permissions || [], minOS: OS.version, main: 'app.js' };
+      const dir = proj.dir + '/hstore/' + info.id;
+      fsx.mkdir(dir, { parents: true });
+      fsx.write(dir + '/manifest.json', JSON.stringify(man, null, 2) + '\n');
+      fsx.write(dir + '/app.js', b.code);
+      b.manifest = man; b.dir = dir;
+      b.log.push({ lv: 'ok', s: '申請するパッケージを作りました: ' + dir + '/（manifest.json・app.js）' });
+      return b;
+    },
+    // 申請の Issue の本文。長すぎて URL に入らないときは null（zip を添付してもらう）
+    issueBody(man, code, note, attach) {
+      let f = '````'; while (code.includes(f)) f += '`';
+      const L = [
+        '<!-- hstore-submission v1 -->',
+        '**hStore へのアプリの申請**（HTUi Studio ' + S.version + ' から送信）', '',
+        '- 名前: ' + man.name, '- ID: `' + man.id + '`', '- 版: ' + man.version, '- 種類: ' + ((TYPES[man.type] || {}).label || man.type),
+        '- 作者: ' + man.author, '- ライセンス: ' + man.license,
+        '- 権限: ' + (man.permissions.length ? man.permissions.map(k => k + '（' + S.store.perms[k] + '）').join('、') : 'なし'), '',
+        '### 説明・権限が必要な理由', note || '（なし）', '',
+        '### manifest.json', '```json', JSON.stringify(man, null, 2), '```', ''
+      ];
+      if (attach) L.push('### app.js', '**manifest.json と app.js を入れた zip（' + man.id + '.zip）を、この下にドラッグして添付してください。**', '');
+      else L.push('### app.js', f + 'js', code.replace(/\n$/, ''), f, '');
+      L.push('- [x] 審査条件（hStore/README.md）を読みました', '- [x] 自分で作ったアプリで、公開してよいものです');
+      return L.join('\n');
+    },
+    issueUrl(man, body) {
+      return 'https://github.com/' + S.store.repo + '/issues/new?labels=hstore-submission&title=' + encodeURIComponent('[hStore 申請] ' + man.name + ' ' + man.version + '（' + man.id + '）') + '&body=' + encodeURIComponent(body);
+    },
     // インストール: /apps にパッケージとして入れる（user は root か、asRoot で確認したあとの 'root'）
     install(fsx, proj, user) {
       const b = S.build(fsx, proj);
@@ -1362,14 +1413,15 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       const win = OS.htui.open({ title: 'HTUi Studio', icon: 'studio', w: 1000, h: 640, app: 'hstudio', buttons: [
         { icon: 'play', label: '実行', title: '実行（F5）: インストールせずに試す', onclick: () => doRun() },
         { icon: 'hammer', title: 'ビルド（Ctrl+B）', onclick: () => doBuild() },
-        { icon: 'box', title: 'インストール（/apps に入れる）', onclick: () => doInstall() }
+        { icon: 'box', title: 'インストール（/apps に入れる）', onclick: () => doInstall() },
+        { icon: 'share', title: 'hStore に送信（申請）', onclick: () => doSubmit() }
       ] });
       const [cbRun, cbBuild, cbInst] = win.captionButtons;
       const tb = (icon, label, fn, title) => h('button', { class: 'tbtn', type: 'button', title: title || label, onclick: fn }, icon ? OS.icon(icon, 16) : null, label);
       const scheme = h('span', { class: 'hx-scheme' });
       const toolbar = h('div', { class: 'toolbar' },
         tb('plus', '新規', () => newProject()), tb('folder', '開く', () => openProject()), tb('save', '保存', () => saveAll()),
-        h('span', { class: 'sep' }), tb('play', '実行', () => doRun(), '実行（F5）'), tb('hammer', 'ビルド', () => doBuild(), 'ビルド（Ctrl+B）'), tb('box', 'インストール', () => doInstall()),
+        h('span', { class: 'sep' }), tb('play', '実行', () => doRun(), '実行（F5）'), tb('hammer', 'ビルド', () => doBuild(), 'ビルド（Ctrl+B）'), tb('box', 'インストール', () => doInstall()), tb('share', 'hStore に送信', () => doSubmit(), 'hStore に送信（申請）: 2 週間ごとの審査に合格すると公開されます'),
         h('span', { class: 'sep' }), scheme);
       const nav = h('div', { class: 'hx-nav' });
       const ta = h('textarea', { class: 'he-text hx-code', spellcheck: 'false', id: 'hx-code-' + win.pid, 'aria-label': 'コード' });
@@ -1595,6 +1647,58 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         if (!(await ui.asRoot(proj.meta.id + '.js をインストールします。'))) return;
         try { const r = S.install(fsx, proj, 'root'); r.log.slice(-1).forEach(log); OS.notify({ app: 'HTUi Studio', icon: 'box', title: 'インストールしました', body: proj.meta.name }); }
         catch (e) { err(e); }
+      }
+
+      // hStore に送信（8.0）: パッケージを作って、GitHub に申請の Issue を開く
+      async function doSubmit() {
+        if (!proj || !saveAll(true)) return;
+        const b0 = S.build(fsx, proj); logAll(b0);
+        if (!b0.ok) return;
+        const m = proj.meta, cfgPath = OS.users.home(user) + '/.config/hstudio-dev.json';
+        let dev = {}; try { dev = JSON.parse(fsx.read(cfgPath)); } catch (e) { /* 初めて */ }
+        const prefix = dev.prefix || 'com.' + user.replace(/[^a-z0-9]/g, '') ;
+        const idIn = h('input', { class: 'inp', id: 'hx-sid-' + win.pid, value: dev.ids && dev.ids[m.id] || prefix + '.' + m.id.replace(/-/g, ''), spellcheck: 'false' });
+        const auIn = h('input', { class: 'inp', id: 'hx-sau-' + win.pid, value: dev.author || user });
+        const lic = h('select', { class: 'sel', id: 'hx-slic-' + win.pid }, S.store.licenses.map(l => h('option', { value: l, selected: l === (dev.license || 'MIT') }, l)));
+        const need = S.store.need(b0.code);
+        const pchecks = Object.keys(S.store.perms).map(k => { const c = h('input', { type: 'checkbox', value: k, checked: need.includes(k) }); return h('label', { class: 'hx-perm', title: S.store.perms[k] }, c, k + (need.includes(k) ? ' ●' : '')); });
+        const note = h('textarea', { class: 'inp', id: 'hx-snote-' + win.pid, rows: 2, placeholder: 'どんなアプリか、権限が必要な理由など（審査で読みます）' });
+        const agree = h('input', { type: 'checkbox', id: 'hx-sagree-' + win.pid });
+        const msg = h('p', { class: 'modal-msg', style: 'color:#c01c28' });
+        const go = await ui.modal({ title: 'hStore に送信', width: 520, body: [
+          h('p', { class: 'modal-msg' }, m.name + ' ' + m.version + ' を申請します。GitHub に Issue が開くので「Submit new issue」を押してください（GitHub のアカウントが必要）。毎月 1 日と 15 日の審査に合格すると hStore に並びます。'),
+          h('label', { class: 'hx-field' }, h('span', null, 'アプリの ID（com.example.appname の形。公開したあとは変えられません）'), idIn),
+          h('div', { class: 'hx-row2' }, h('label', { class: 'hx-field' }, h('span', null, '作者名'), auIn), h('label', { class: 'hx-field' }, h('span', null, 'ライセンス'), lic)),
+          h('div', { class: 'hx-field' }, h('span', null, '権限（コードで使っているものに印が付いています）'), h('div', { class: 'hx-perms' }, pchecks)),
+          h('label', { class: 'hx-field' }, h('span', null, '審査へのメモ'), note),
+          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), target: '_blank', rel: 'noopener' }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
+          buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: '申請の Issue を開く', primary: true, value: () => {
+            if (!S.store.idRe.test(idIn.value.trim())) { msg.textContent = 'ID は com.example.appname のような形にしてください'; return ui.KEEP; }
+            if (!auIn.value.trim()) { msg.textContent = '作者名を入れてください'; return ui.KEEP; }
+            if (!agree.checked) { msg.textContent = '審査条件を読んで、チェックを入れてください'; return ui.KEEP; }
+            return true;
+          } }] });
+        if (!go) return;
+        const info = { id: idIn.value.trim(), author: auIn.value.trim(), license: lic.value, permissions: pchecks.map(l => l.firstChild).filter(c => c.checked).map(c => c.value) };
+        try {
+          dev.prefix = info.id.split('.').slice(0, -1).join('.'); dev.author = info.author; dev.license = info.license; (dev.ids = dev.ids || {})[m.id] = info.id;
+          fsx.mkdir(path.dir(cfgPath), { parents: true }); fsx.write(cfgPath, JSON.stringify(dev, null, 1));
+          const b = S.package(fsx, proj, info); logAll(b);
+          if (!b.ok) return;
+          let body = S.issueBody(b.manifest, b.code, note.value.trim(), false), url = S.issueUrl(b.manifest, body);
+          if (url.length > 7500) {
+            // URL に入りきらないので zip にして添付してもらう
+            const u8 = await OS.archive.build(OS.archive.gather(fsx, [{ path: b.dir + '/manifest.json', name: info.id + '/manifest.json' }, { path: b.dir + '/app.js', name: info.id + '/app.js' }]), 'zip');
+            const zp = proj.dir + '/hstore/' + info.id + '.zip';
+            fsx.write(zp, 'data:application/zip;base64,' + OS.archive.bytesToB64(u8), { bin: true });
+            const a = h('a', { href: URL.createObjectURL(new Blob([u8], { type: 'application/zip' })), download: info.id + '.zip' }); document.body.append(a); a.click(); a.remove();
+            body = S.issueBody(b.manifest, b.code, note.value.trim(), true); url = S.issueUrl(b.manifest, body);
+            log('warn', 'app.js が大きいので zip にしました: ' + zp + '（PC にもダウンロードしました）。開いた Issue に zip をドラッグして添付してください');
+          }
+          window.open(url, '_blank', 'noopener');
+          log('ok', 'GitHub に申請の Issue を開きました。内容を確かめて「Submit new issue」を押すと申請が届きます');
+          stInfo.textContent = 'hStore に申請: ' + info.id;
+        } catch (e) { err(e); }
       }
 
       win.onClose = async () => {
@@ -2168,9 +2272,11 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
             pick.addEventListener('change', async () => { try { if (pick.files[0]) { users.update(u.name, { img: await shrink(pick.files[0]) }); done(); } } catch (e) { err(e); } });
             const done = () => { OS.htui.refreshUser(); show('users'); };
             const sw = h('div', { class: 'st-swatches' }, users.colors.map(c => h('button', { class: 'st-sw' + (!u.img && u.color === c ? ' on' : ''), type: 'button', style: 'background:' + c + ';width:22px;height:22px', title: 'アバターの色 ' + c, 'aria-label': 'アバターの色 ' + c, disabled: !can, onclick: () => { users.update(u.name, { color: c, img: null }); done(); } })));
+            // 標準のアバター（7.5）
+            const avs = h('div', { class: 'st-swatches st-avatars' }, (OS.htui.avatars || []).map(a => h('button', { class: 'st-sw st-av' + (u.img === a.url ? ' on' : ''), type: 'button', style: 'background-image:url("' + a.url + '")', title: 'アバター ' + a.name, 'aria-label': 'アバター ' + a.name, disabled: !can, onclick: () => { users.update(u.name, { img: a.url }); done(); } })));
             page.append(h('div', { class: 'st-card' }, OS.htui.avatar(u, 48),
               h('div', { class: 'who' }, h('b', null, u.name + (self ? '（あなた）' : '')), h('small', null, (u.root ? 'スーパーユーザー（何でもできる。jsh の su で入る）' + (u.pw ? '' : ' ・ パスワード未設定のため su できません') : u.admin ? '管理者' : '一般ユーザー') + ' ・ ' + users.home(u.name))),
-              can ? sw : null, pick,
+              can ? sw : null, can ? avs : null, pick,
               can ? h('button', { class: 'btn small', type: 'button', onclick: () => pick.click() }, 'アバター画像') : null,
               can ? h('button', { class: 'btn small', type: 'button', onclick: async () => {
                 try {
@@ -3779,9 +3885,13 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
 })();
 </script>
 <script type="text/x-htmlos" data-path="/sys/apps/76-hstore.js">
-/* hStore — パッケージマネージャ
+/* hStore — パッケージマネージャとアプリストア
    パッケージ = OS.registerApp(...) を呼ぶ 1 個の .js ファイル。/apps に置かれ、起動のたびに読み込まれる。
-   jsh からは  pkg list / pkg install ファイルかURL / pkg remove 名前.js */
+   ストア（8.0）: GitHub の yusato8884/htmlOS の /hStore/ に、審査に合格したアプリが
+     hStore/index.json（一覧）と hStore/<ID>/manifest.json・app.js（ID は com.example.appname の形）で置かれている。
+     GitHub Pages → raw.githubusercontent.com →（設定のプロキシ）の順に取りに行き、sha256 を確かめてから /apps/<ID>.js に入れる。
+     入れたものは /var/lib/hstore/installed.json に覚えて、新しい版が出たら「更新」を出す。
+   jsh からは  pkg list / pkg install ファイルかURL / pkg remove 名前.js / pkg search [語] / pkg get ID / pkg update [ID] */
 (function () {
   const OS = window.OS, h = OS.h, path = OS.path, ui = OS.ui;
 
@@ -3804,38 +3914,63 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     ''
   ].join('\n');
 
-  // hStore に最初から入っているサンプル
-  const CATALOG = [
-    // 7.3.1: 標準の hClock（アラームなど）とぶつからないように hBigClock に改名
-    { file: 'hbigclock.js', name: 'hBigClock', desc: '大きなデジタル時計', code: [
-      'OS.registerApp({',
-      "  id: 'hbigclock', name: 'hBigClock', icon: 'clock', color: '#613583', desc: '大きなデジタル時計',",
-      '  launch() {',
-      "    const win = OS.htui.open({ title: 'hBigClock', icon: 'clock', w: 340, h: 200, app: 'hbigclock' });",
-      "    const t = OS.h('div', { style: 'font:600 52px/1 var(--mono);font-variant-numeric:tabular-nums' });",
-      "    const d = OS.h('div', { style: 'color:var(--ink-2)' });",
-      "    win.body.append(OS.h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center' }, t, d));",
-      "    const z = n => String(n).padStart(2, '0');",
-      "    const tick = () => { const n = new Date(); t.textContent = z(n.getHours()) + ':' + z(n.getMinutes()) + ':' + z(n.getSeconds()); d.textContent = n.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }); };",
-      '    tick(); const timer = setInterval(tick, 500);',
-      '    win.onDispose = () => clearInterval(timer);',
-      '    return win;',
-      '  }',
-      '});', ''].join('\n') },
-    { file: 'hcolor.js', name: 'hColor', desc: '色を選んで HEX / RGB を表示', code: [
-      'OS.registerApp({',
-      "  id: 'hcolor', name: 'hColor', icon: 'image', color: '#e62d42', desc: 'カラーピッカー',",
-      '  launch() {',
-      "    const win = OS.htui.open({ title: 'hColor', icon: 'image', w: 320, h: 260, app: 'hcolor' });",
-      "    const h = OS.h, inp = h('input', { type: 'color', value: '#3584e4', id: 'hcolor-' + win.pid, 'aria-label': '色', style: 'width:100%;height:90px;padding:0;border:0;background:none' });",
-      "    const out = h('pre', { style: 'margin:0;font:14px/1.6 var(--mono)' });",
-      "    const show = () => { const v = inp.value, r = parseInt(v.slice(1, 3), 16), g = parseInt(v.slice(3, 5), 16), b = parseInt(v.slice(5, 7), 16); out.textContent = 'HEX  ' + v.toUpperCase() + '\\nRGB  ' + r + ', ' + g + ', ' + b + '\\nRGB565  0x' + (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).toString(16).toUpperCase().padStart(4, '0'); };",
-      "    inp.addEventListener('input', show); show();",
-      "    win.body.append(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px' }, inp, out));",
-      '    return win;',
-      '  }',
-      '});', ''].join('\n') }
-  ];
+  // ======================================================== ストア（8.0）
+  const STORE = {
+    repo: 'yusato8884/htmlOS',
+    bases: ['https://yusato8884.github.io/htmlOS/hStore/', 'https://raw.githubusercontent.com/yusato8884/htmlOS/main/hStore/'],
+    db: '/var/lib/hstore/installed.json',
+    perms: { network: 'インターネットに接続する', files: 'ホームの外のファイルを読み書きする', system: 'htmlOS の設定を変える' }
+  };
+  const cmpVer = (a, b) => { const x = String(a).split(/[.-]/).map(n => parseInt(n, 10) || 0), y = String(b).split(/[.-]/).map(n => parseInt(n, 10) || 0); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1; } return 0; };
+  const sha256 = async text => {
+    if (!(window.crypto && crypto.subtle)) return null; // 確かめられない環境
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  };
+  let cache = null, cacheAt = 0;
+  OS.store = {
+    info: STORE, cmpVer: cmpVer,
+    // ストアのファイルを取る（Pages → raw → プロキシ）。キャッシュされた古い一覧を避けるため ?t= を付ける
+    async text(rel) {
+      const errs = [];
+      for (const b of STORE.bases) {
+        try { const r = await OS.net.get(b + rel + (rel.endsWith('.json') ? '?t=' + Date.now() : ''), { timeout: 15000 }); return await r.text(); }
+        catch (e) { errs.push(new URL(b).host + ': ' + e.message); }
+      }
+      throw new Error('hStore につながりません（' + errs.join(' / ') + '）');
+    },
+    async catalog(force) {
+      if (cache && !force && Date.now() - cacheAt < 600000) return cache;
+      let j;
+      try { j = JSON.parse(await OS.store.text('index.json')); } catch (e) { throw e instanceof SyntaxError ? new Error('ストアの一覧（index.json）が壊れています') : e; }
+      if (!j || !Array.isArray(j.apps)) throw new Error('ストアの一覧（index.json）の形が違います');
+      cache = j.apps.filter(a => a && /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*){2,}$/.test(a.id)); cacheAt = Date.now();
+      return cache;
+    },
+    installed() { try { return JSON.parse(OS.fs.read(STORE.db)) || {}; } catch (e) { return {}; } },
+    _save(d) { OS.fs.mkdir(path.dir(STORE.db), { parents: true }); OS.fs.write(STORE.db, JSON.stringify(d, null, 1)); },
+    // 入れる（user は root。GUI は asRoot で確かめてから 'root' を渡す）
+    // 同じ ID を登録している、ほかのパッケージ（前に入れたサンプルなど）
+    conflict(a) { const o = OS.apps[a.app] || (a.type === 'cmd' && OS.commands[a.app]) || (a.type === 'de' && OS.sessions[a.app]); return o && o.pkg && o.pkg !== a.id + '.js' ? o.pkg : o && !o.pkg ? '（標準）' : null; },
+    async install(a, user, opt) {
+      OS.pkg._admin(user);
+      const other = OS.store.conflict(a);
+      if (other === '（標準）') throw new Error(a.app + ' は htmlOS の標準と同じ ID なので入れられません');
+      const code = await OS.store.text(a.id + '/app.js');
+      const h256 = await sha256(code);
+      if (h256 && a.sha256 && h256 !== a.sha256) throw new Error(a.id + ': ダウンロードした中身がストアの一覧と一致しません（sha256 が違う）。時間をおいてもう一度試してください');
+      if (other) { if (!(opt && opt.replace)) throw new Error(a.app + ' はパッケージ ' + other + ' が使っています。先に削除してください'); OS.pkg.remove(other, user); OS.store.forget(other); }
+      const n = OS.pkg.install(a.id + '.js', code, user);
+      const d = OS.store.installed(); d[a.id] = { version: a.version, sha256: h256 || a.sha256 || '', file: n, at: Date.now() }; OS.store._save(d);
+      return n;
+    },
+    remove(id, user) { OS.pkg.remove(id + '.js', user); OS.store.forget(id + '.js'); },
+    // パッケージを消したとき、ストアの記録からも消す
+    forget(file) { const d = OS.store.installed(); let ch = false; for (const k in d) if (d[k].file === file || k + '.js' === file) { delete d[k]; ch = true; } if (ch) OS.store._save(d); },
+    async updates(force) { const c = await OS.store.catalog(force), d = OS.store.installed(); return c.filter(a => d[a.id] && OS.pkg.list().includes(d[a.id].file) && cmpVer(d[a.id].version, a.version) < 0); },
+    issuesUrl: () => 'https://github.com/' + STORE.repo + '/issues',
+    guideUrl: () => 'https://github.com/' + STORE.repo + '/blob/main/hStore/README.md'
+  };
 
   OS.registerApp({
     id: 'hstore', name: 'hStore', icon: 'box', color: '#ed5b00', desc: 'パッケージマネージャ',
@@ -3844,8 +3979,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       const admin = () => true; // 追加・削除は誰でも始められるが、実行の直前に root のパスワードを確認する
       const win = OS.htui.open({ title: 'hStore', icon: 'box', w: 640, h: 460, app: 'hstore' });
       const pane = h('div', { class: 'pane' });
-      let tab = 'list';
-      const tabs = { list: 'インストール済み', add: '追加', sample: 'サンプル' }, tabBtns = {};
+      let tab = arg === 'list' || arg === 'add' ? arg : 'store', query = '';
+      const tabs = { store: 'ストア', list: 'インストール済み', add: '追加' }, tabBtns = {}; // 8.0: 「サンプル」はストアに移した（hBigClock・hColor）
       win.body.append(h('div', { class: 'tabs' }, Object.keys(tabs).map(k => (tabBtns[k] = h('button', { class: 'tab', type: 'button', onclick: () => { tab = k; render(); } }, tabs[k])))), pane);
       const pc = h('input', { type: 'file', accept: '.js,text/javascript', id: 'hst-file-' + win.pid, style: 'display:none' });
       pc.addEventListener('change', async () => { const f = pc.files[0]; pc.value = ''; if (f) install(f.name, await f.text(), 'PCのファイル ' + f.name); });
@@ -3863,7 +3998,59 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           OS.notify({ app: 'hStore', icon: 'box', title: 'インストールしました', body: n }); tab = 'list'; render();
         } catch (e) { ui.alert(e.message); }
       }
+      // ストアのアプリを入れる・更新する
+      async function storeInstall(a, upd) {
+        const perms = (a.permissions || []).filter(k => STORE.perms[k]);
+        const ok = await ui.modal({ title: (upd ? '更新: ' : 'インストール: ') + a.name, width: 460, body: [
+          h('div', { class: 'hs-dhead' }, h('span', { class: 'app-ico', style: 'width:48px;height:48px;border-radius:12px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon || 'grid', 28)),
+            h('div', null, h('b', null, a.name + ' ' + a.version), h('small', null, a.id + ' ・ ' + (a.author || '作者不明') + (a.license ? ' ・ ' + a.license : '')))),
+          h('p', { class: 'modal-msg' }, a.desc || ''),
+          perms.length ? h('div', { class: 'hs-perms' }, h('b', null, 'このアプリは次のことをします'), h('ul', null, perms.map(k => h('li', null, STORE.perms[k])))) : h('p', { class: 'modal-msg' }, '特別な権限は使いません。'),
+          h('p', { class: 'modal-msg note-warn' }, 'hStore のアプリは審査に合格したものですが、パッケージは htmlOS の中のファイルと設定を読み書きできます。'),
+          h('p', { class: 'modal-msg' }, h('a', { href: 'https://github.com/' + STORE.repo + '/blob/main/hStore/' + a.id + '/app.js', target: '_blank', rel: 'noopener' }, 'ソースコードを GitHub で見る'))],
+          buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: upd ? '更新' : 'インストール', primary: true, value: true }] });
+        if (!ok) return;
+        const other = OS.store.conflict(a);
+        if (other && other !== '（標準）' && !(await ui.confirm('同じアプリ（' + a.app + '）を、いま入っているパッケージ ' + other + ' が使っています。' + other + ' を削除して、ストアの ' + a.name + ' に置き換えますか?', { ok: '置き換える', title: 'パッケージの置き換え' }))) return;
+        if (!(await ui.asRoot(a.name + ' を' + (upd ? '更新' : 'インストール') + 'します。'))) return;
+        try {
+          OS.htui.wins.filter(w => w.app === a.app).forEach(w => w.close(true));
+          await OS.store.install(a, 'root', { replace: true });
+          OS.notify({ app: 'hStore', icon: 'box', title: (upd ? '更新しました' : 'インストールしました'), body: a.name + ' ' + a.version });
+        } catch (e) { ui.alert(e.message); }
+        render();
+      }
       const pages = {
+        store() {
+          const list = h('div', { class: 'hs-list' }, h('p', { class: 'hs-msg' }, 'ストアを読み込んでいます…'));
+          const search = h('input', { class: 'inp', type: 'search', id: 'hst-q-' + win.pid, placeholder: 'アプリを検索', 'aria-label': 'アプリを検索', value: query });
+          const paint = apps => {
+            list.textContent = '';
+            const d = OS.store.installed(), have = OS.pkg.list(), q = query.trim().toLowerCase();
+            const shown = apps.filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
+            if (!shown.length) { list.append(h('p', { class: 'hs-msg' }, apps.length ? '見つかりませんでした。' : 'まだアプリがありません。')); return; }
+            shown.forEach(a => {
+              const mine = d[a.id] && have.includes(d[a.id].file), upd = mine && cmpVer(d[a.id].version, a.version) < 0;
+              list.append(h('div', { class: 'hs-card' },
+                h('span', { class: 'app-ico', style: 'width:44px;height:44px;border-radius:11px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon || 'grid', 24)),
+                h('div', { class: 'hs-info' }, h('b', null, a.name), h('small', null, (a.author || '') + ' ・ ' + a.version + (a.size ? ' ・ ' + Math.max(1, Math.round(a.size / 1024)) + ' KB' : '')), h('span', null, a.desc || ''),
+                  (a.permissions || []).length ? h('small', { class: 'hs-perm' }, OS.icon('shield', 12), (a.permissions || []).map(k => STORE.perms[k] || k).join('・')) : null),
+                h('div', { class: 'hs-act' },
+                  upd ? h('button', { class: 'btn small primary', type: 'button', onclick: () => storeInstall(a, true) }, '更新') : null,
+                  mine ? h('button', { class: 'btn small', type: 'button', onclick: () => { try { OS.htui.run(a.app); } catch (e) { ui.alert(e.message); } } }, '開く')
+                    : h('button', { class: 'btn small primary', type: 'button', onclick: () => storeInstall(a, false) }, 'インストール'))));
+            });
+          };
+          let apps = [];
+          search.addEventListener('input', () => { query = search.value; paint(apps); });
+          const load = force => OS.store.catalog(force).then(a => { apps = a; paint(apps); }, e => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, e.message), h('p', { class: 'hs-msg' }, '学校などで github.io が使えないときは、設定 → ネットワーク のプロキシを使って取りに行きます。')); });
+          pane.append(h('div', { class: 'hs-bar' }, search,
+            h('button', { class: 'btn small', type: 'button', onclick: () => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, '読み込んでいます…')); load(true); } }, OS.icon('reload', 14), '再読み込み'),
+            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => window.open(OS.store.guideUrl(), '_blank', 'noopener') }, OS.icon('share', 14), 'アプリを公開するには')),
+            list,
+            h('p', { class: 'hs-foot' }, '審査に合格したアプリだけが並びます。自分のアプリは HTUi Studio の「hStore に送信」から申請でき、2 週間ごとの審査に合格すると公開されます。'));
+          load(false);
+        },
         list() {
           const rows = Object.values(OS.apps).map(a => h('tr', null,
             h('td', null, h('span', { class: 'app-ico', style: 'width:28px;height:28px;border-radius:7px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, 16))),
@@ -3873,7 +4060,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
               a.pkg ? h('button', { class: 'btn small danger', type: 'button', disabled: !admin(), onclick: async () => {
                 if (!(await ui.confirm(a.pkg + '（' + a.name + '）を削除しますか?', { ok: '削除', danger: true, title: 'パッケージの削除' }))) return;
                 if (!(await ui.asRoot(a.pkg + ' を削除します。'))) return;
-                try { OS.htui.wins.filter(w => w.app === a.id).forEach(w => w.close(true)); OS.pkg.remove(a.pkg, 'root'); render(); } catch (e) { ui.alert(e.message); }
+                try { OS.htui.wins.filter(w => w.app === a.id).forEach(w => w.close(true)); OS.pkg.remove(a.pkg, 'root'); OS.store.forget(a.pkg); render(); } catch (e) { ui.alert(e.message); }
               } }, '削除') : null)));
           // 読み込めなかったパッケージ（標準のアプリと同じ ID など）。消せるように出しておく
           const broken = Object.keys(OS.pkg.errors).filter(n => OS.pkg.list().includes(n)).map(n => h('tr', null,
@@ -3883,7 +4070,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
             h('td', { class: 'num' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
               if (!(await ui.confirm(n + ' を削除しますか?', { ok: '削除', danger: true, title: 'パッケージの削除' }))) return;
               if (!(await ui.asRoot(n + ' を削除します。'))) return;
-              try { OS.pkg.remove(n, 'root'); render(); } catch (e) { ui.alert(e.message); }
+              try { OS.pkg.remove(n, 'root'); OS.store.forget(n); render(); } catch (e) { ui.alert(e.message); }
             } }, '削除'))));
           pane.append(h('p', null, 'システムのアプリは /sys/apps、あとから入れたパッケージは /apps にあります。'), h('table', { class: 'tbl' }, h('tbody', null, broken, rows)));
         },
@@ -3904,14 +4091,6 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
             h('div', null, h('button', { class: 'btn primary', type: 'button', onclick: () => {
               try { const p = fsx.unique(home + '/Documents/myapp.js'); fsx.write(p, TEMPLATE); OS.htui.run('hedit', p); } catch (e) { ui.alert(e.message); }
             } }, 'ひな形を作って hedit で開く')));
-        },
-        sample() {
-          const have = OS.pkg.list();
-          pane.append(h('p', null, 'hStore に同梱されている小さなサンプルです。インストールすると /apps にソースが置かれるので、作り方の参考にもなります。'),
-            h('table', { class: 'tbl' }, h('tbody', null, CATALOG.map(c => h('tr', null,
-              h('td', null, h('b', null, c.name), h('br'), h('small', { style: 'color:var(--ink-2)' }, c.desc)),
-              h('td', null, h('span', { class: 'badge' }, have.includes(c.file) ? 'インストール済み' : c.file)),
-              h('td', { class: 'num' }, h('button', { class: 'btn small', type: 'button', disabled: !admin(), onclick: () => install(c.file, c.code, 'hStore 同梱のサンプル') }, have.includes(c.file) ? '入れ直す' : 'インストール')))))));
         }
       };
       function render() {
@@ -3921,6 +4100,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         Array.from(pane.childNodes).slice(before).forEach(n => { if (n.nodeType === 3 && n.nodeValue === 'null') n.remove(); });
       }
       win.onFocus = () => { if (tab === 'list') render(); };
+      // 起動したら、入れているストアのアプリに更新がないか見ておく（タブに印を付ける）
+      OS.store.updates(false).then(u => { if (u.length) tabBtns.store.textContent = 'ストア（更新 ' + u.length + '）'; }, () => { /* つながらなくてもよい */ });
       render();
       return win;
     }
@@ -6118,7 +6299,11 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   // 7.0 の壁紙用。決まった並びの乱数（seed から毎回同じ列）
   const rnd = seed => { let s = seed; return () => (s = (s * 9301 + 49297) % 233280) / 233280; };
   // 北極星のまわりを回る星の軌跡（中心 cx, cy）
-  const trails = (cx, cy, n, seed) => { const r = rnd(seed); let out = ''; for (let i = 0; i < n; i++) { const R = 40 + r() * 1100, a = r() * 6.283, d = .12 + r() * .35, x1 = cx + R * Math.cos(a), y1 = cy + R * Math.sin(a), x2 = cx + R * Math.cos(a + d), y2 = cy + R * Math.sin(a + d); out += "<path d='M" + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'A' + R.toFixed(1) + ' ' + R.toFixed(1) + ' 0 0 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + "' stroke='" + (r() > .7 ? '#ffd9a8' : r() > .5 ? '#b9d3ff' : '#e8eeff') + "' stroke-width='" + (r() * 1.6 + .5).toFixed(1) + "' opacity='" + (r() * .35 + .12).toFixed(2) + "'/>"; } return out; };
+  // o（7.5）: 軌跡の長さ・太さ・濃さを変える { r0, d0, dv, w, op }
+  const trails = (cx, cy, n, seed, o) => { o = Object.assign({ r0: 40, d0: .12, dv: .35, w: 1.6, op: .35 }, o); const r = rnd(seed); let out = ''; for (let i = 0; i < n; i++) { const R = o.r0 + r() * 1100, a = r() * 6.283, d = o.d0 + r() * o.dv, x1 = cx + R * Math.cos(a), y1 = cy + R * Math.sin(a), x2 = cx + R * Math.cos(a + d), y2 = cy + R * Math.sin(a + d); out += "<path d='M" + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'A' + R.toFixed(1) + ' ' + R.toFixed(1) + ' 0 0 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + "' stroke='" + (r() > .7 ? '#ffd9a8' : r() > .5 ? '#b9d3ff' : '#e8eeff') + "' stroke-width='" + (r() * o.w + .5).toFixed(1) + "' opacity='" + (r() * o.op + .12).toFixed(2) + "'/>"; } return out; };
+  // 8.0 の壁紙用。リゲルの光（中心 x, y。halo のグラデーションを使う）
+  const HALO = "<radialGradient id='halo'><stop offset='0' stop-color='#fff' stop-opacity='.95'/><stop offset='.15' stop-color='#a8ccff' stop-opacity='.55'/><stop offset='1' stop-color='#4a8cff' stop-opacity='0'/></radialGradient>"; // リゲル（青白い星）の光
+  const flare = (x, y) => "<g transform='translate(" + x + ' ' + y + ")'><circle r='90' fill='url(#halo)'/><path d='M0 -70L5 -5L70 0L5 5L0 70L-5 5L-70 0L-5 -5Z' fill='#fff' opacity='.95'/><path d='M0 -30L3 -3L30 0L3 3L0 30L-3 3L-30 0L-3 -3Z' fill='#fff' transform='rotate(45)' opacity='.7'/><circle r='7' fill='#fff'/></g>";
   // カエデの葉（中心 0,0、だいたい半径 30）
   const MAPLE = 'M0 -34.2L2.2 -30.9L4.2 -30.1L5 -23.6L6 -20.9L5.2 -14.3L6.7 -15.1L8.2 -15.4L12 -19.2L13.4 -18.5L16.9 -20.2L18.9 -19.6L23.8 -21.4L24.3 -19L26.6 -17.9L23.6 -13.6L23 -11.2L17.6 -7.1L16.2 -5.3L12.7 -3.2L18.7 -3.3L21.1 -2.2L27.6 -1L28.7 1L32.6 3.4L30.1 5.3L30 7.5L24.1 7.8L24 9.7L19.5 9.5L18.3 10.6L13.1 8.9L12.2 9.5L12.9 11.6L16.7 17.3L16.9 20.1L18.8 25.9L16.8 26.9L15.9 30L12.4 27.9L11.2 30.8L7.9 27.6L5.7 27L2.9 21L1.3 19L0 13L-1.3 19L-2.9 21L-5.7 27L-7.9 27.6L-11.2 30.8L-12.4 27.9L-15.9 30L-16.8 26.9L-18.8 25.9L-16.9 20.1L-16.7 17.3L-12.9 11.6L-12.2 9.5L-13.1 8.9L-18.3 10.6L-19.5 9.5L-24 9.7L-24.1 7.8L-30 7.5L-30.1 5.3L-32.6 3.4L-28.7 1L-27.6 -1L-21.1 -2.2L-18.7 -3.3L-12.7 -3.2L-16.2 -5.3L-17.6 -7.1L-23 -11.2L-23.6 -13.6L-26.6 -17.9L-24.3 -19L-23.8 -21.4L-18.9 -19.6L-16.9 -20.2L-13.4 -18.5L-12 -19.2L-8.2 -15.4L-6.7 -15.1L-5.2 -14.3L-6 -20.9L-5 -23.6L-4.2 -30.1L-2.2 -30.9ZM-1 6L1 6L2 30L-0.5 30Z';
   // 夜の街のビル（明かりのついた窓つき）
@@ -6367,7 +6552,54 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       "<path d='M1250 336L1294 600L1260 600L1240 336Z' fill='#000' opacity='.2'/>" +
       "<rect x='1210' y='326' width='80' height='12' fill='#2a2440'/><rect x='1226' y='290' width='48' height='36' fill='#ffe9a8'/><path d='M1220 290L1250 262L1280 290Z' fill='#c9343a'/><rect x='1226' y='290' width='48' height='36' fill='none' stroke='#2a2440' stroke-width='3'/>" +
       "<circle cx='1250' cy='308' r='70' fill='url(#lamp)'/><rect x='1196' y='596' width='108' height='12' fill='#2a2440'/>", '#8a5a8f') },
+    // ---- htmlOS 8.0（Rigel）で追加。「光のリボン」が 8.0 の既定の壁紙
+    { name: 'リゲル（オリオン座）', dir: '8.0-Rigel', file: 'rigel', css: svgWall(
+      "<defs><radialGradient id='g' cx='.55' cy='.45' r='1'><stop offset='0' stop-color='#16255a'/><stop offset='.55' stop-color='#0a1230'/><stop offset='1' stop-color='#03050e'/></radialGradient>" +
+      "<radialGradient id='rg' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#fff'/><stop offset='.1' stop-color='#e6f1ff'/><stop offset='.32' stop-color='#9cc6ff' stop-opacity='.55'/><stop offset='1' stop-color='#5a9cff' stop-opacity='0'/></radialGradient>" +
+      "<radialGradient id='bt' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#fff4e0'/><stop offset='.25' stop-color='#ffb46a' stop-opacity='.6'/><stop offset='1' stop-color='#ff7a2a' stop-opacity='0'/></radialGradient>" +
+      "<radialGradient id='neb' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#ffd0f0' stop-opacity='.75'/><stop offset='.4' stop-color='#d070c8' stop-opacity='.35'/><stop offset='1' stop-color='#6a3aa8' stop-opacity='0'/></radialGradient>" +
+      "<filter id='bl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='14'/></filter>" +
+      "<linearGradient id='h' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1b2c55' stop-opacity='0'/><stop offset='1' stop-color='#2c4a7a' stop-opacity='.55'/></linearGradient></defs>" +
+      "<rect width='1600' height='1000' fill='url(#g)'/>" + stars(220, 1000, 801) +
+            "<ellipse cx='700' cy='620' rx='60' ry='80' fill='url(#neb)' filter='url(#bl)'/><ellipse cx='700' cy='625' rx='16' ry='22' fill='#ffe6f6' opacity='.5' filter='url(#bl)'/>" +
+      "<g stroke='#dfe8ff' stroke-width='1.6' opacity='.45' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M560 250L645 540L690 520L735 498L820 290M645 540L600 780M735 498L900 750M560 250L690 300L820 290M690 300L690 205'/><path d='M820 290L900 250L940 200M820 290L900 330L930 390'/></g>" +
+      "<g fill='#f0f4ff'><circle cx='690' cy='205' r='2.8'/><circle cx='690' cy='300' r='2.2'/><circle cx='645' cy='540' r='4'/><circle cx='690' cy='520' r='4.2'/><circle cx='735' cy='498' r='3.8'/><circle cx='600' cy='780' r='3.8'/><circle cx='820' cy='290' r='4.2'/><circle cx='900' cy='250' r='2.2'/><circle cx='940' cy='200' r='2'/><circle cx='900' cy='330' r='2'/><circle cx='930' cy='390' r='2'/></g>" +
+      "<circle cx='560' cy='250' r='70' fill='url(#bt)'/><circle cx='560' cy='250' r='6.5' fill='#ffd9a8'/>" +
+      "<circle cx='900' cy='750' r='160' fill='url(#rg)'/><g stroke='#fff' stroke-linecap='round' opacity='.9'><path d='M900 670V830M820 750H980' stroke-width='2'/><path d='M860 710L940 790M940 710L860 790' stroke-width='1' opacity='.5'/></g><circle cx='900' cy='750' r='8' fill='#fff'/>" +
+      "<rect y='760' width='1600' height='240' fill='url(#h)'/><path d='M0 900C220 860 420 890 620 870S980 830 1200 860S1480 850 1600 875V1000H0Z' fill='#050814'/>" +
+      "<path d='M0 955C320 925 640 965 980 940S1420 920 1600 950V1000H0Z' fill='#020309'/>", '#0a1230') },
+    { name: '光のリボン', dir: '8.0-Rigel', file: 'ribbons', css: svgWall(
+      "<defs><linearGradient id='bg' x1='0' y1='0' x2='.3' y2='1'><stop offset='0' stop-color='#050a1f'/><stop offset='.55' stop-color='#0d1f4d'/><stop offset='1' stop-color='#123a6b'/></linearGradient>" +
+      "<linearGradient id='r1' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#3584e4' stop-opacity='0'/><stop offset='.35' stop-color='#3584e4' stop-opacity='.85'/><stop offset='.7' stop-color='#62e0ff' stop-opacity='.9'/><stop offset='1' stop-color='#9be7ff' stop-opacity='0'/></linearGradient>" +
+      "<linearGradient id='r2' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#7a5cff' stop-opacity='0'/><stop offset='.4' stop-color='#8f6bff' stop-opacity='.75'/><stop offset='.8' stop-color='#3584e4' stop-opacity='.6'/><stop offset='1' stop-color='#3584e4' stop-opacity='0'/></linearGradient>" +
+      "<linearGradient id='r3' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#2ec27e' stop-opacity='0'/><stop offset='.5' stop-color='#33d1b0' stop-opacity='.55'/><stop offset='1' stop-color='#62e0ff' stop-opacity='0'/></linearGradient>" +
+      "<filter id='bl' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='18'/></filter><filter id='bl2' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='3'/></filter>" + HALO + "</defs>" +
+      "<rect width='1600' height='1000' fill='url(#bg)'/>" + stars(160, 1000, 751) +
+      "<g fill='#e8f0ff' opacity='.75'><circle cx='1035' cy='250' r='2.4'/><circle cx='1062' cy='238' r='2.6'/><circle cx='1089' cy='226' r='2.4'/><circle cx='980' cy='70' r='2.8' fill='#ffc08a'/><circle cx='1130' cy='90' r='2.2'/><circle cx='1010' cy='400' r='2.2'/></g>" +
+      "<path d='M-100 760C200 620 460 860 800 700S1300 420 1700 520L1700 600C1300 520 1100 760 800 800S220 760 -100 880Z' fill='url(#r2)' filter='url(#bl)' opacity='.8'/>" +
+      "<path d='M-100 700C260 560 520 780 820 640S1320 380 1700 440L1700 470C1320 420 1120 660 820 700S260 640 -100 760Z' fill='url(#r1)'/>" +
+      "<path d='M-100 700C260 560 520 780 820 640S1320 380 1700 440' stroke='#c9f2ff' stroke-width='2' fill='none' opacity='.8' filter='url(#bl2)'/>" +
+      "<path d='M-100 820C300 700 600 900 900 790S1350 610 1700 680L1700 700C1350 640 1150 820 900 840S300 800 -100 860Z' fill='url(#r3)'/>" +
+      "<path d='M-100 600C300 500 600 700 900 580S1350 360 1700 380' stroke='url(#r1)' stroke-width='1.5' fill='none' opacity='.6'/>" + flare(1180, 360), '#0d1f4d') },
+    { name: '雪原のオリオン', dir: '8.0-Rigel', file: 'snowfield', css: svgWall(
+      "<defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#040817'/><stop offset='.6' stop-color='#0f2350'/><stop offset='1' stop-color='#2a5a8f'/></linearGradient>" +
+      "<linearGradient id='au' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#33d17a' stop-opacity='0'/><stop offset='.6' stop-color='#33d17a' stop-opacity='.5'/><stop offset='1' stop-color='#62e0ff' stop-opacity='0'/></linearGradient>" +
+      "<linearGradient id='sn' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#dfe9f7'/><stop offset='1' stop-color='#8fa8cc'/></linearGradient>" +
+      "<radialGradient id='bt' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#fff4e0'/><stop offset='.25' stop-color='#ffb46a' stop-opacity='.6'/><stop offset='1' stop-color='#ff7a2a' stop-opacity='0'/></radialGradient>" +
+      "<filter id='bl' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='22'/></filter>" + HALO + "</defs>" +
+      "<rect width='1600' height='1000' fill='url(#bg)'/>" + stars(200, 760, 761) +
+      "<path d='M0 560C300 420 600 600 900 470S1400 380 1600 460L1600 640C1300 560 1100 700 800 640S300 600 0 700Z' fill='url(#au)' filter='url(#bl)' opacity='.85'/>" +
+      "<g stroke='#dfe8ff' stroke-width='1.5' opacity='.4' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M1010 120L1065 330L1100 316L1135 302L1190 150M1065 330L1030 500M1135 302L1220 470M1010 120L1100 160L1190 150'/></g>" +
+      "<g fill='#f0f4ff'><circle cx='1065' cy='330' r='3.4'/><circle cx='1100' cy='316' r='3.6'/><circle cx='1135' cy='302' r='3.2'/><circle cx='1030' cy='500' r='3.2'/><circle cx='1190' cy='150' r='3.6'/><circle cx='1100' cy='160' r='2'/></g>" +
+      "<circle cx='1010' cy='120' r='50' fill='url(#bt)'/><circle cx='1010' cy='120' r='5.5' fill='#ffd9a8'/>" + flare(1220, 470) +
+      "<path d='M0 800L180 700L300 760L520 640L700 740L860 690L1040 760L1250 660L1420 740L1600 690V1000H0Z' fill='#0a1630'/>" +
+      "<path d='M520 640L478 663L498 670L520 658L545 672L562 664ZM1250 660L1212 680L1232 688L1252 676L1276 690L1290 682Z' fill='#cfe0f5' opacity='.85'/>" +
+      "<path d='M0 860C400 820 800 880 1200 840S1500 830 1600 845V1000H0Z' fill='url(#sn)'/>" +
+      "<path d='M0 900C500 870 900 930 1600 890' stroke='#fff' stroke-width='3' opacity='.4' fill='none'/>", '#0f2350') },
   ];
+  // 既定の壁紙（8.0: 「光のリボン」。それまでは 2.0 の「ブルーム」）。番号で覚えている古い設定はその番号の壁紙
+  const DEFAULT_WALL = WALLPAPERS.find(w => w.dir === '8.0-Rigel' && w.file === 'ribbons') || WALLPAPERS[0];
+  const defWall = p => (typeof p.wallpaper === 'number' && WALLPAPERS[p.wallpaper]) || DEFAULT_WALL;
   // 壁紙の CSS。prefs.wallpaper が 'custom' なら、そのユーザーの ~/.config/wallpaper（画像の data: URL）を使う
   function wallCss(prefs, user) {
     const p = prefs || {};
@@ -6378,7 +6610,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       const css = wallFileCss(p.wallpaper); if (css) return css;
       const w = WALLPAPERS.find(x => x.path === p.wallpaper); if (w) return w.css; // ファイルを消していても、標準の壁紙なら出せる
     }
-    return (WALLPAPERS[p.wallpaper | 0] || WALLPAPERS[0]).css;
+    return defWall(p).css;
   }
   // ---- 壁紙のファイル（6.0.3）: 標準の壁紙は /usr/share/backgrounds/<バージョン>/<名前>.svg に置く（SVG の <title> が表示名）。
   //   設定はこのフォルダを見て、フォルダ（追加したバージョン）ごとに並べる。SVG か、画像の data: URL を書いたファイルを置けば壁紙が増える
@@ -6474,7 +6706,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     }).filter(g => g.items.length);
   }
   // 今の壁紙のファイル（番号で覚えている古い設定も、ファイルに直して返す）
-  const wallPath = p => typeof p.wallpaper === 'string' ? p.wallpaper : (WALLPAPERS[p.wallpaper | 0] || WALLPAPERS[0]).path;
+  const wallPath = p => typeof p.wallpaper === 'string' && p.wallpaper !== 'custom' ? p.wallpaper : defWall(p).path;
   const ACCENTS = ['#3584e4', '#2190a4', '#3a944a', '#c88800', '#ed5b00', '#e62d42', '#d56199', '#9141ac'];
 
   const htui = OS.htui = { running: false, user: null, fs: null, wins: [], z: 10, pid: 100, wallpapers: WALLPAPERS, wallCss: wallCss, wallDir: WALLDIR, wallList: wallList, wallPath: wallPath, starWallpaper: starWallpaper, installWallpapers: installWallpapers, accents: ACCENTS, el: null, prefs: {}, shell: null, sessionId: null };
@@ -6486,12 +6718,26 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   OS.sessions = {};
   OS.registerSession = function (def) { def.pkg = def.pkg || OS._loading || null; OS.sessions[def.id] = def; };
 
+  // ---- 標準のアバター（7.5）。設定の「ユーザー」で選ぶと、その SVG を data: URL にしてユーザーの img に入れる
+  const AVATARS = [
+    { id: "cat", name: "ねこ", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><radialGradient id='bg' cx='0.5' cy='0.3' r='0.8'><stop offset='0' stop-color='#ffd9a0'/><stop offset='1' stop-color='#e8873a'/></radialGradient><linearGradient id='fur' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#4a4458'/><stop offset='1' stop-color='#241f31'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='48' cy='40' r='34' fill='#fff' opacity='.18' filter='url(#gl)'/><g filter='url(#sh)'><path d='M22 36L27 12L45 28ZM74 36L69 12L51 28Z' fill='url(#fur)'/><ellipse cx='48' cy='56' rx='31' ry='28' fill='url(#fur)'/><ellipse cx='48' cy='78' rx='26' ry='20' fill='url(#fur)'/></g><path d='M27 31L29 19L38 27ZM69 31L67 19L58 27Z' fill='#f49cbb' opacity='.85'/><ellipse cx='37' cy='52' rx='6.5' ry='7.5' fill='#f8e45c'/><ellipse cx='59' cy='52' rx='6.5' ry='7.5' fill='#f8e45c'/><ellipse cx='37' cy='53' rx='2.2' ry='5.5' fill='#1a1622'/><ellipse cx='59' cy='53' rx='2.2' ry='5.5' fill='#1a1622'/><circle cx='39' cy='49' r='1.6' fill='#fff'/><circle cx='61' cy='49' r='1.6' fill='#fff'/><path d='M45 62h6l-3 4z' fill='#f49cbb'/><path d='M48 66q-4 5-9 3M48 66q4 5 9 3' stroke='#9a9996' stroke-width='1.5' fill='none' stroke-linecap='round'/><path d='M30 63h-12M30 67l-11 3M66 63h12M66 67l11 3' stroke='#deddda' stroke-width='1.2' stroke-linecap='round' opacity='.8'/><path d='M30 36q18-10 36 0' stroke='#fff' stroke-width='2' fill='none' opacity='.15'/></svg>" },
+    { id: "penguin", name: "ペンギン", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#bfe3ff'/><stop offset='1' stop-color='#3f8de0'/></linearGradient><linearGradient id='body' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#3d3846'/><stop offset='1' stop-color='#120f18'/></linearGradient><radialGradient id='belly' cx='0.45' cy='0.3' r='0.8'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#d7e3f0'/></radialGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><ellipse cx='48' cy='96' rx='60' ry='14' fill='#fff' opacity='.5'/><path d='M8 30l3 0M86 20l3 0' stroke='#fff' opacity='.6'/><circle cx='85' cy='36' r='0.4' fill='#fff' opacity='0.54'/><circle cx='86' cy='5' r='0.6' fill='#fff' opacity='0.60'/><circle cx='59' cy='9' r='0.4' fill='#fff' opacity='0.86'/><circle cx='37' cy='7' r='0.7' fill='#fff' opacity='0.47'/><circle cx='9' cy='28' r='0.6' fill='#fff' opacity='0.48'/><circle cx='2' cy='35' r='0.5' fill='#fff' opacity='0.80'/><g filter='url(#sh)'><ellipse cx='48' cy='64' rx='30' ry='36' fill='url(#body)'/></g><path d='M48 30c13 0 20 10 18 22c4 8 6 18 2 30q-8 14-20 14t-20-14c-4-12-2-22 2-30c-2-12 5-22 18-22z' fill='url(#belly)'/><circle cx='40' cy='44' r='4' fill='#1a1622'/><circle cx='56' cy='44' r='4' fill='#1a1622'/><circle cx='41.4' cy='42.6' r='1.4' fill='#fff'/><circle cx='57.4' cy='42.6' r='1.4' fill='#fff'/><path d='M42 51h12l-6 7z' fill='#ffa348'/><path d='M42 51h12l-6 3z' fill='#ffbe6f'/><ellipse cx='33' cy='53' rx='4' ry='2.5' fill='#f49cbb' opacity='.65'/><ellipse cx='63' cy='53' rx='4' ry='2.5' fill='#f49cbb' opacity='.65'/><path d='M30 40q4-12 18-14' stroke='#fff' stroke-width='2' fill='none' opacity='.2'/></svg>" },
+    { id: "fox", name: "きつね", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#2a5a3a'/><stop offset='1' stop-color='#0f2a1c'/></linearGradient><linearGradient id='fur' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ff9a3c'/><stop offset='1' stop-color='#d9480f'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='76' cy='20' r='10' fill='#fff6d5' opacity='.9'/><circle cx='76' cy='20' r='18' fill='#fff6d5' opacity='.25' filter='url(#gl)'/><circle cx='12' cy='46' r='1.1' fill='#fff' opacity='0.71'/><circle cx='55' cy='25' r='0.8' fill='#fff' opacity='0.70'/><circle cx='42' cy='6' r='0.9' fill='#fff' opacity='0.32'/><circle cx='80' cy='42' r='0.9' fill='#fff' opacity='0.36'/><circle cx='73' cy='43' r='0.6' fill='#fff' opacity='0.77'/><circle cx='90' cy='48' r='0.6' fill='#fff' opacity='0.51'/><circle cx='38' cy='41' r='0.8' fill='#fff' opacity='0.33'/><circle cx='65' cy='41' r='0.6' fill='#fff' opacity='0.49'/><circle cx='70' cy='33' r='0.4' fill='#fff' opacity='0.68'/><circle cx='46' cy='27' r='1.2' fill='#fff' opacity='0.41'/><path d='M0 80q20-10 40-2t56-6v24h-96z' fill='#0b1f14'/><g filter='url(#sh)'><path d='M18 26L34 44L22 58ZM78 26L62 44L74 58Z' fill='url(#fur)'/><path d='M20 48Q48 20 76 48Q72 70 48 86Q24 70 20 48Z' fill='url(#fur)'/></g><path d='M22 33L31 44L25 51ZM74 33L65 44L71 51Z' fill='#ffe8d0'/><path d='M20 48Q34 56 48 86Q24 70 20 48ZM76 48Q62 56 48 86Q72 70 76 48Z' fill='#fff4e6'/><path d='M34 52q4-4 8 0M54 52q4-4 8 0' stroke='#241f31' stroke-width='3' fill='none' stroke-linecap='round'/><ellipse cx='48' cy='80' rx='5' ry='4' fill='#241f31'/><path d='M30 42q18-14 36 0' stroke='#fff' stroke-width='2' fill='none' opacity='.2'/></svg>" },
+    { id: "train", name: "電車", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffcf8a'/><stop offset='1' stop-color='#f06a4a'/></linearGradient><linearGradient id='body' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#c9ccd3'/></linearGradient><linearGradient id='win' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#62a0ea'/><stop offset='1' stop-color='#1a4f9c'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='48' cy='70' r='30' fill='#fff3c4' opacity='.45' filter='url(#gl)'/><rect y='78' width='96' height='18' fill='#3d3846'/><path d='M0 84h96' stroke='#9a9996' stroke-width='2'/><g filter='url(#sh)'><rect x='18' y='16' width='60' height='62' rx='13' fill='url(#body)'/></g><rect x='18' y='54' width='60' height='8' fill='#26a269'/><rect x='18' y='63' width='60' height='3' fill='#3584e4'/><rect x='25' y='24' width='46' height='24' rx='5' fill='url(#win)'/><path d='M25 24h17l-10 24h-7z' fill='#fff' opacity='.25'/><rect x='38' y='18' width='20' height='4' rx='2' fill='#f66151'/><circle cx='29' cy='71' r='4' fill='#fff7c2'/><circle cx='67' cy='71' r='4' fill='#fff7c2'/><circle cx='29' cy='71' r='8' fill='#fff7c2' opacity='.35' filter='url(#gl)'/><circle cx='67' cy='71' r='8' fill='#fff7c2' opacity='.35' filter='url(#gl)'/></svg>" },
+    { id: "rocket", name: "ロケット", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><radialGradient id='bg' cx='0.3' cy='0.3' r='0.9'><stop offset='0' stop-color='#3a2a7a'/><stop offset='1' stop-color='#0a0820'/></radialGradient><linearGradient id='body' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ffffff'/><stop offset='1' stop-color='#b8bcc8'/></linearGradient><linearGradient id='fire' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#fff3a0'/><stop offset='1' stop-color='#ff6a2a'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='42' cy='59' r='0.5' fill='#fff' opacity='0.54'/><circle cx='14' cy='2' r='1.0' fill='#fff' opacity='0.64'/><circle cx='83' cy='93' r='0.6' fill='#fff' opacity='0.39'/><circle cx='41' cy='70' r='0.6' fill='#fff' opacity='0.63'/><circle cx='29' cy='68' r='1.0' fill='#fff' opacity='0.56'/><circle cx='79' cy='41' r='0.8' fill='#fff' opacity='0.33'/><circle cx='3' cy='2' r='1.0' fill='#fff' opacity='0.89'/><circle cx='30' cy='45' r='0.9' fill='#fff' opacity='0.79'/><circle cx='50' cy='49' r='1.2' fill='#fff' opacity='0.51'/><circle cx='91' cy='16' r='0.6' fill='#fff' opacity='0.53'/><circle cx='80' cy='94' r='0.5' fill='#fff' opacity='0.54'/><circle cx='60' cy='86' r='0.5' fill='#fff' opacity='0.73'/><circle cx='78' cy='80' r='0.9' fill='#fff' opacity='0.54'/><circle cx='52' cy='85' r='0.4' fill='#fff' opacity='0.79'/><circle cx='77' cy='22' r='0.4' fill='#fff' opacity='0.80'/><circle cx='30' cy='65' r='0.6' fill='#fff' opacity='0.74'/><circle cx='10' cy='84' r='1.1' fill='#fff' opacity='0.76'/><circle cx='69' cy='20' r='0.3' fill='#fff' opacity='0.51'/><circle cx='11' cy='36' r='0.5' fill='#fff' opacity='0.31'/><circle cx='18' cy='57' r='0.6' fill='#fff' opacity='0.83'/><circle cx='5' cy='46' r='1.1' fill='#fff' opacity='0.87'/><circle cx='84' cy='57' r='0.9' fill='#fff' opacity='0.86'/><circle cx='80' cy='80' r='26' fill='#5e3ac8' opacity='.5' filter='url(#gl)'/><g transform='rotate(40 48 48)'><path d='M38 60Q48 96 58 60Z' fill='url(#fire)' filter='url(#gl)' opacity='.8'/><path d='M40 60Q48 86 56 60Z' fill='url(#fire)'/><g filter='url(#sh)'><path d='M48 10Q64 28 62 60H34Q32 28 48 10Z' fill='url(#body)'/></g><path d='M48 10Q57 19 60 30H36Q39 19 48 10Z' fill='#e01b24'/><circle cx='48' cy='42' r='7' fill='#62a0ea' stroke='#8a8f9c' stroke-width='2.5'/><circle cx='46' cy='40' r='2' fill='#fff' opacity='.7'/><path d='M34 50L23 67L34 62ZM62 50L73 67L62 62Z' fill='#c01c28'/></g></svg>" },
+    { id: "saturn", name: "土星", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><radialGradient id='bg' cx='0.6' cy='0.3' r='0.9'><stop offset='0' stop-color='#2a5fb4'/><stop offset='1' stop-color='#081530'/></radialGradient><radialGradient id='pl' cx='0.35' cy='0.3' r='0.8'><stop offset='0' stop-color='#ffe2a8'/><stop offset='1' stop-color='#c77a2a'/></radialGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='81' cy='94' r='0.4' fill='#fff' opacity='0.63'/><circle cx='59' cy='63' r='0.4' fill='#fff' opacity='0.42'/><circle cx='86' cy='76' r='0.4' fill='#fff' opacity='0.48'/><circle cx='16' cy='80' r='0.6' fill='#fff' opacity='0.65'/><circle cx='70' cy='26' r='0.7' fill='#fff' opacity='0.45'/><circle cx='65' cy='24' r='1.0' fill='#fff' opacity='0.84'/><circle cx='32' cy='73' r='0.6' fill='#fff' opacity='0.39'/><circle cx='57' cy='50' r='0.4' fill='#fff' opacity='0.73'/><circle cx='72' cy='54' r='0.8' fill='#fff' opacity='0.58'/><circle cx='3' cy='41' r='0.4' fill='#fff' opacity='0.83'/><circle cx='84' cy='7' r='0.8' fill='#fff' opacity='0.45'/><circle cx='75' cy='38' r='1.2' fill='#fff' opacity='0.70'/><circle cx='87' cy='49' r='0.4' fill='#fff' opacity='0.58'/><circle cx='21' cy='56' r='0.8' fill='#fff' opacity='0.62'/><circle cx='43' cy='40' r='1.1' fill='#fff' opacity='0.40'/><circle cx='61' cy='63' r='0.4' fill='#fff' opacity='0.65'/><circle cx='29' cy='69' r='0.9' fill='#fff' opacity='0.44'/><circle cx='40' cy='27' r='1.1' fill='#fff' opacity='0.67'/><circle cx='48' cy='48' r='30' fill='#ffb84a' opacity='.25' filter='url(#gl)'/><path d='M12 62Q48 34 84 34' stroke='#f9f06b' stroke-width='5' fill='none' opacity='.75' stroke-linecap='round'/><g filter='url(#sh)'><circle cx='48' cy='48' r='22' fill='url(#pl)'/></g><path d='M27 42q21 4 42-2M26 52q22 4 44-3' stroke='#a8561a' stroke-width='3' fill='none' opacity='.35'/><path d='M12 62Q48 72 84 34' stroke='#fff3a0' stroke-width='5' fill='none' stroke-linecap='round'/><path d='M12 62Q48 72 84 34' stroke='#e5a50a' stroke-width='1.5' fill='none' opacity='.6'/></svg>" },
+    { id: "moon", name: "三日月", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#7a4fb8'/><stop offset='1' stop-color='#1c0f3a'/></linearGradient><radialGradient id='mn' cx='0.3' cy='0.3' r='0.9'><stop offset='0' stop-color='#fffbd0'/><stop offset='1' stop-color='#f5c211'/></radialGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='31' cy='1' r='0.9' fill='#fff' opacity='0.38'/><circle cx='93' cy='40' r='0.7' fill='#fff' opacity='0.62'/><circle cx='51' cy='55' r='0.4' fill='#fff' opacity='0.59'/><circle cx='5' cy='15' r='0.9' fill='#fff' opacity='0.45'/><circle cx='5' cy='53' r='0.8' fill='#fff' opacity='0.44'/><circle cx='48' cy='43' r='0.4' fill='#fff' opacity='0.87'/><circle cx='28' cy='5' r='0.6' fill='#fff' opacity='0.62'/><circle cx='52' cy='95' r='0.8' fill='#fff' opacity='0.89'/><circle cx='41' cy='80' r='1.0' fill='#fff' opacity='0.32'/><circle cx='70' cy='34' r='0.5' fill='#fff' opacity='0.71'/><circle cx='11' cy='37' r='0.4' fill='#fff' opacity='0.60'/><circle cx='94' cy='39' r='1.1' fill='#fff' opacity='0.55'/><circle cx='1' cy='70' r='0.4' fill='#fff' opacity='0.51'/><circle cx='41' cy='40' r='1.0' fill='#fff' opacity='0.54'/><circle cx='80' cy='79' r='0.4' fill='#fff' opacity='0.75'/><circle cx='78' cy='81' r='0.8' fill='#fff' opacity='0.42'/><path d='M58 18A32 32 0 1 0 74 72A26 26 0 1 1 58 18Z' fill='#fff3a0' opacity='.45' filter='url(#gl)'/><g filter='url(#sh)'><path d='M58 18A32 32 0 1 0 74 72A26 26 0 1 1 58 18Z' fill='url(#mn)'/></g><circle cx='32' cy='54' r='3' fill='#e5a50a' opacity='.35'/><circle cx='40' cy='70' r='2' fill='#e5a50a' opacity='.35'/><path d='M70 24l2 5 5 2-5 2-2 5-2-5-5-2 5-2z' fill='#fff'/><path d='M78 46l1.5 3.5 3.5 1.5-3.5 1.5-1.5 3.5-1.5-3.5-3.5-1.5 3.5-1.5z' fill='#fff'/></svg>" },
+    { id: "mountain", name: "山", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ff9e6a'/><stop offset='1' stop-color='#6a5acd'/></linearGradient><linearGradient id='m1' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#5a6fb8'/><stop offset='1' stop-color='#2a2f5a'/></linearGradient><linearGradient id='m2' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#2f8a5a'/><stop offset='1' stop-color='#134a30'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><circle cx='66' cy='40' r='11' fill='#fff1b8'/><circle cx='66' cy='40' r='22' fill='#fff1b8' opacity='.4' filter='url(#gl)'/><g filter='url(#sh)'><path d='M-4 86L34 30L72 86Z' fill='url(#m1)'/></g><path d='M34 30L24 45l6 4 4-6 5 6 5-4z' fill='#fff'/><g filter='url(#sh)'><path d='M30 92L64 48L100 92Z' fill='url(#m2)'/></g><path d='M64 48L56 58l4 3 4-5 4 5 4-3z' fill='#f6f5f4'/><rect y='84' width='96' height='12' fill='#0f3a24'/></svg>" },
+    { id: "sunflower", name: "ひまわり", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><linearGradient id='bg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#7fd0ff'/><stop offset='1' stop-color='#2a8ad8'/></linearGradient><radialGradient id='pt' cx='0.5' cy='0.5' r='0.9'><stop offset='0' stop-color='#fff07a'/><stop offset='1' stop-color='#f5a400'/></radialGradient><radialGradient id='cn' cx='0.4' cy='0.35' r='0.8'><stop offset='0' stop-color='#8a5a30'/><stop offset='1' stop-color='#3a2412'/></radialGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><ellipse cx='20' cy='20' rx='14' ry='6' fill='#fff' opacity='.7'/><ellipse cx='80' cy='14' rx='10' ry='4' fill='#fff' opacity='.6'/><path d='M48 60v40' stroke='#1f7a3a' stroke-width='6'/><path d='M48 80q14-12 24-4q-12 10-24 4z' fill='#2ec27e'/><g filter='url(#sh)'><g transform='translate(48 42)' fill='url(#pt)'><ellipse rx='6' ry='15' transform='rotate(0) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(30) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(60) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(90) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(120) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(150) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(180) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(210) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(240) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(270) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(300) translate(0 -20)'/><ellipse rx='6' ry='15' transform='rotate(330) translate(0 -20)'/></g></g><circle cx='48' cy='42' r='15' fill='url(#cn)'/><circle cx='51.0' cy='42.0' r='1' fill='#c08040' opacity='.6'/><circle cx='52.6' cy='45.2' r='1' fill='#c08040' opacity='.6'/><circle cx='51.0' cy='49.6' r='1' fill='#c08040' opacity='.6'/><circle cx='45.5' cy='52.5' r='1' fill='#c08040' opacity='.6'/><circle cx='45.8' cy='44.0' r='1' fill='#c08040' opacity='.6'/><circle cx='42.5' cy='42.8' r='1' fill='#c08040' opacity='.6'/><circle cx='40.6' cy='38.4' r='1' fill='#c08040' opacity='.6'/><circle cx='42.7' cy='32.6' r='1' fill='#c08040' opacity='.6'/><circle cx='48.3' cy='39.0' r='1' fill='#c08040' opacity='.6'/><circle cx='51.6' cy='37.7' r='1' fill='#c08040' opacity='.6'/><circle cx='55.9' cy='39.7' r='1' fill='#c08040' opacity='.6'/><circle cx='58.3' cy='45.4' r='1' fill='#c08040' opacity='.6'/><circle cx='49.8' cy='44.4' r='1' fill='#c08040' opacity='.6'/><circle cx='48.3' cy='47.6' r='1' fill='#c08040' opacity='.6'/><circle cx='43.7' cy='49.0' r='1' fill='#c08040' opacity='.6'/><circle cx='38.2' cy='46.5' r='1' fill='#c08040' opacity='.6'/><circle cx='45.0' cy='41.5' r='1' fill='#c08040' opacity='.6'/><circle cx='44.0' cy='38.1' r='1' fill='#c08040' opacity='.6'/><circle cx='46.4' cy='34.0' r='1' fill='#c08040' opacity='.6'/><circle cx='52.2' cy='32.1' r='1' fill='#c08040' opacity='.6'/><circle cx='50.5' cy='40.4' r='1' fill='#c08040' opacity='.6'/><circle cx='53.6' cy='42.2' r='1' fill='#c08040' opacity='.6'/><circle cx='54.6' cy='46.9' r='1' fill='#c08040' opacity='.6'/><circle cx='51.6' cy='52.2' r='1' fill='#c08040' opacity='.6'/></svg>" },
+    { id: "robot", name: "ロボット", svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><defs><radialGradient id='bg' cx='0.5' cy='0.3' r='0.9'><stop offset='0' stop-color='#5ad0c8'/><stop offset='1' stop-color='#1a4a6a'/></radialGradient><linearGradient id='m' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#f6f5f4'/><stop offset='1' stop-color='#a8acb5'/></linearGradient><filter id='sh' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='3' stdDeviation='3' flood-color='#000' flood-opacity='.35'/></filter><filter id='gl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='6'/></filter></defs><rect width='96' height='96' fill='url(#bg)'/><path d='M0 20h96M0 40h96M0 60h96M0 80h96M20 0v96M40 0v96M60 0v96M80 0v96' stroke='#fff' stroke-width='.6' opacity='.12'/><path d='M48 14v10' stroke='#5e5c64' stroke-width='3'/><circle cx='48' cy='12' r='4' fill='#ff5a5a'/><circle cx='48' cy='12' r='8' fill='#ff5a5a' opacity='.4' filter='url(#gl)'/><g filter='url(#sh)'><rect x='22' y='24' width='52' height='42' rx='11' fill='url(#m)'/><rect x='30' y='68' width='36' height='28' rx='8' fill='url(#m)'/></g><rect x='14' y='38' width='8' height='14' rx='3' fill='#8a8f9c'/><rect x='74' y='38' width='8' height='14' rx='3' fill='#8a8f9c'/><rect x='29' y='32' width='38' height='20' rx='6' fill='#141822'/><circle cx='39' cy='42' r='4.5' fill='#5af0a0'/><circle cx='57' cy='42' r='4.5' fill='#5af0a0'/><circle cx='39' cy='42' r='7' fill='#5af0a0' opacity='.35' filter='url(#gl)'/><circle cx='57' cy='42' r='7' fill='#5af0a0' opacity='.35' filter='url(#gl)'/><path d='M38 58h20' stroke='#5e5c64' stroke-width='3' stroke-linecap='round'/><circle cx='48' cy='80' r='5' fill='#3584e4'/><circle cx='46.5' cy='78.5' r='1.5' fill='#fff' opacity='.7'/></svg>" },
+  ].map(a => Object.assign(a, { url: 'data:image/svg+xml,' + encodeURIComponent(a.svg) }));
   function avatar(u, size) {
     const st = 'width:' + size + 'px;height:' + size + 'px;font-size:' + Math.round(size * 0.45) + 'px;';
     if (u && u.img) return h('span', { class: 'avatar', style: st + 'background-image:url("' + u.img + '")' });
     return h('span', { class: 'avatar', style: st + 'background-color:' + ((u && u.color) || '#5e5c64') }, ((u && u.name) || '?').charAt(0).toUpperCase());
   }
   htui.avatar = avatar;
+  htui.avatars = AVATARS;
 
   // ---------- 起動・終了
   htui.start = function (user, sid) {
@@ -10366,7 +10612,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         case 'reboot': return n ? [] : ['i', 'safe', 'cui', 'gui'];
         case 'mount': return ['hdd1', '-p'];
         case 'umount': return n ? [] : ['hdd1'];
-        case 'pkg': if (n === 0) return ['list', 'install', 'remove']; if (pos[0] === 'remove') return OS.pkg ? OS.pkg.list() : []; return null;
+        case 'pkg': if (n === 0) return ['list', 'install', 'remove', 'search', 'get', 'update']; if (pos[0] === 'remove') return OS.pkg ? OS.pkg.list() : []; return null;
         case 'hstudio': if (n === 0) return ['tui', 'new', 'list', 'build', 'run', 'install', 'open']; if (pos[0] === 'new' && n === 1) return ['app', 'cmd', 'de']; return [];
         case 'launch': return n ? null : appIds();
         case 'unalias': return Object.keys(this.aliases);
@@ -11012,8 +11258,28 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       alias('studio', 'hstudio');
       def('apps', 'apps', 'アプリ一覧（ID）', () => Object.values(OS.apps).map(a => a.id.padEnd(12) + a.name + (a.pkg ? '  [' + a.pkg + ']' : '')).join('\n'));
       def('launch', 'launch アプリID [引数]', 'アプリを起動', (id, arg) => { if (!id) throw new Error('アプリIDを指定してください（apps で一覧）'); OS.launch(id, arg); });
-      def('pkg', 'pkg list|install|remove', 'パッケージ管理: pkg install ファイルかURL / pkg remove 名前.js', async (sub, target) => {
+      def('pkg', 'pkg list|install|remove|search|get|update', 'パッケージ管理: pkg install ファイルかURL / pkg remove 名前.js / pkg search [語]（hStore を探す）/ pkg get ID（hStore から入れる）/ pkg update [ID]', async (sub, target) => {
         if (!sub || sub === 'list') { const l = OS.pkg.list(); return l.length ? l.join('\n') : 'パッケージは入っていません'; }
+        // hStore のストア（8.0）
+        if (sub === 'search') {
+          if (!OS.store) throw new Error('hStore がありません');
+          const q = String(target || '').toLowerCase(), d = OS.store.installed();
+          const l = (await OS.store.catalog(true)).filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
+          return l.length ? l.map(a => a.id + '  ' + a.version + (d[a.id] ? (OS.store.cmpVer(d[a.id].version, a.version) < 0 ? '  [更新あり ' + d[a.id].version + ']' : '  [インストール済み]') : '') + '\n    ' + a.name + ' — ' + (a.desc || '')).join('\n') : '見つかりませんでした';
+        }
+        if (sub === 'get' || sub === 'update') {
+          if (!OS.store) throw new Error('hStore がありません');
+          const c = await OS.store.catalog(true);
+          const ids = sub === 'update' && !target ? (await OS.store.updates(true)).map(a => a.id) : [target];
+          if (!ids.length || ids[0] == null) return sub === 'update' ? '更新はありません' : 'pkg get ID（pkg search で探せます）';
+          const out = [];
+          for (const id of ids) {
+            const a = c.find(x => x.id === id);
+            if (!a) throw new Error(id + ': hStore にそのアプリはありません（pkg search で探せます）');
+            out.push((sub === 'update' ? '更新しました: ' : 'インストールしました: ') + await OS.store.install(a, self.user) + '（' + a.name + ' ' + a.version + '）');
+          }
+          return out.join('\n');
+        }
         if (!target) throw new Error('pkg ' + sub + ' の対象を指定してください');
         if (sub === 'install') {
           let code, name;
@@ -11021,8 +11287,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           else { code = fs.read(A(target)); name = path.base(A(target)); }
           return 'インストールしました: ' + OS.pkg.install(name, code, self.user);
         }
-        if (sub === 'remove') { OS.pkg.remove(target.endsWith('.js') ? target : target + '.js', self.user); return '削除しました: ' + target; }
-        throw new Error('pkg list | install ファイルかURL | remove 名前');
+        if (sub === 'remove') { const n = target.endsWith('.js') ? target : target + '.js'; OS.pkg.remove(n, self.user); if (OS.store) OS.store.forget(n); return '削除しました: ' + target; }
+        throw new Error('pkg list | install ファイルかURL | remove 名前 | search [語] | get ID | update [ID]');
       });
 
       def('notify', 'notify タイトル [本文]', 'HTUi に通知を出す', (title, ...body) => {
@@ -18742,6 +19008,31 @@ div.hk-al-main{cursor:default}
 .hb-sd-row .grow{flex:1;display:flex;flex-direction:column;min-width:0}
 .hb-sd-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hb-sd-row small{opacity:.7}
+.st-avatars{flex-basis:100%;gap:6px}
+.st-sw.st-av{width:34px;height:34px;border-radius:50%;background-size:cover;background-position:center}
+.hs-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.hs-bar .inp{flex:1;min-width:160px}
+.hs-list{display:flex;flex-direction:column;gap:8px}
+.hs-card{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.hs-card .app-ico{flex:none;color:#fff}
+.hs-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.hs-info small{color:var(--ink-2)}
+.hs-info .hs-perm{display:flex;align-items:center;gap:4px;color:#9c6500}
+.hs-act{display:flex;gap:6px;flex:none}
+.hs-msg{color:var(--ink-2)}
+.hs-foot{margin-top:12px;font-size:12px;color:var(--ink-2)}
+.hs-dhead{display:flex;gap:12px;align-items:center;margin-bottom:6px}
+.hs-dhead .app-ico{color:#fff;flex:none}
+.hs-dhead div{display:flex;flex-direction:column}
+.hs-dhead small{color:var(--ink-2)}
+.hs-perms{margin:6px 0;padding:8px 12px;border-radius:8px;background:#fff6e0;font-size:13px}
+.hs-perms ul{margin:4px 0 0;padding-left:18px}
+.hx-hint{display:block;color:var(--ink-2);margin:-4px 0 8px}
+.hx-perms{display:flex;flex-wrap:wrap;gap:4px 14px}
+.hx-row2{display:flex;gap:10px}
+.hx-row2>*{flex:1;min-width:0}
+.hx-perm{display:flex;gap:6px;align-items:center;font-size:13px}
+.hx-agree{display:block;margin-top:8px;font-size:13px}
 </script>
 <script>
 /* ============================================================
@@ -18753,7 +19044,7 @@ div.hk-al-main{cursor:default}
 (function () {
   'use strict';
   // コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）、描画エンジン HTUi SDK は惑星の名前（2 = Jupiter、3.0 = Venus）
-  var MEDIA_VERSION = '7.4.3', MEDIA_BUILD = '72', MEDIA_CODENAME = 'Polaris';
+  var MEDIA_VERSION = '8.0.0', MEDIA_BUILD = '74', MEDIA_CODENAME = 'Rigel';
   var BOOT = window.BOOT = {};
   var P = 'htmlos:';
 

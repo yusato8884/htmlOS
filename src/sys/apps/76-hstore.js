@@ -1,6 +1,10 @@
-/* hStore — パッケージマネージャ
+/* hStore — パッケージマネージャとアプリストア
    パッケージ = OS.registerApp(...) を呼ぶ 1 個の .js ファイル。/apps に置かれ、起動のたびに読み込まれる。
-   jsh からは  pkg list / pkg install ファイルかURL / pkg remove 名前.js */
+   ストア（8.0）: GitHub の yusato8884/htmlOS の /hStore/ に、審査に合格したアプリが
+     hStore/index.json（一覧）と hStore/<ID>/manifest.json・app.js（ID は com.example.appname の形）で置かれている。
+     GitHub Pages → raw.githubusercontent.com →（設定のプロキシ）の順に取りに行き、sha256 を確かめてから /apps/<ID>.js に入れる。
+     入れたものは /var/lib/hstore/installed.json に覚えて、新しい版が出たら「更新」を出す。
+   jsh からは  pkg list / pkg install ファイルかURL / pkg remove 名前.js / pkg search [語] / pkg get ID / pkg update [ID] */
 (function () {
   const OS = window.OS, h = OS.h, path = OS.path, ui = OS.ui;
 
@@ -23,38 +27,63 @@
     ''
   ].join('\n');
 
-  // hStore に最初から入っているサンプル
-  const CATALOG = [
-    // 7.3.1: 標準の hClock（アラームなど）とぶつからないように hBigClock に改名
-    { file: 'hbigclock.js', name: 'hBigClock', desc: '大きなデジタル時計', code: [
-      'OS.registerApp({',
-      "  id: 'hbigclock', name: 'hBigClock', icon: 'clock', color: '#613583', desc: '大きなデジタル時計',",
-      '  launch() {',
-      "    const win = OS.htui.open({ title: 'hBigClock', icon: 'clock', w: 340, h: 200, app: 'hbigclock' });",
-      "    const t = OS.h('div', { style: 'font:600 52px/1 var(--mono);font-variant-numeric:tabular-nums' });",
-      "    const d = OS.h('div', { style: 'color:var(--ink-2)' });",
-      "    win.body.append(OS.h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center' }, t, d));",
-      "    const z = n => String(n).padStart(2, '0');",
-      "    const tick = () => { const n = new Date(); t.textContent = z(n.getHours()) + ':' + z(n.getMinutes()) + ':' + z(n.getSeconds()); d.textContent = n.toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }); };",
-      '    tick(); const timer = setInterval(tick, 500);',
-      '    win.onDispose = () => clearInterval(timer);',
-      '    return win;',
-      '  }',
-      '});', ''].join('\n') },
-    { file: 'hcolor.js', name: 'hColor', desc: '色を選んで HEX / RGB を表示', code: [
-      'OS.registerApp({',
-      "  id: 'hcolor', name: 'hColor', icon: 'image', color: '#e62d42', desc: 'カラーピッカー',",
-      '  launch() {',
-      "    const win = OS.htui.open({ title: 'hColor', icon: 'image', w: 320, h: 260, app: 'hcolor' });",
-      "    const h = OS.h, inp = h('input', { type: 'color', value: '#3584e4', id: 'hcolor-' + win.pid, 'aria-label': '色', style: 'width:100%;height:90px;padding:0;border:0;background:none' });",
-      "    const out = h('pre', { style: 'margin:0;font:14px/1.6 var(--mono)' });",
-      "    const show = () => { const v = inp.value, r = parseInt(v.slice(1, 3), 16), g = parseInt(v.slice(3, 5), 16), b = parseInt(v.slice(5, 7), 16); out.textContent = 'HEX  ' + v.toUpperCase() + '\\nRGB  ' + r + ', ' + g + ', ' + b + '\\nRGB565  0x' + (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)).toString(16).toUpperCase().padStart(4, '0'); };",
-      "    inp.addEventListener('input', show); show();",
-      "    win.body.append(h('div', { style: 'padding:14px;display:flex;flex-direction:column;gap:10px' }, inp, out));",
-      '    return win;',
-      '  }',
-      '});', ''].join('\n') }
-  ];
+  // ======================================================== ストア（8.0）
+  const STORE = {
+    repo: 'yusato8884/htmlOS',
+    bases: ['https://yusato8884.github.io/htmlOS/hStore/', 'https://raw.githubusercontent.com/yusato8884/htmlOS/main/hStore/'],
+    db: '/var/lib/hstore/installed.json',
+    perms: { network: 'インターネットに接続する', files: 'ホームの外のファイルを読み書きする', system: 'htmlOS の設定を変える' }
+  };
+  const cmpVer = (a, b) => { const x = String(a).split(/[.-]/).map(n => parseInt(n, 10) || 0), y = String(b).split(/[.-]/).map(n => parseInt(n, 10) || 0); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1; } return 0; };
+  const sha256 = async text => {
+    if (!(window.crypto && crypto.subtle)) return null; // 確かめられない環境
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+  };
+  let cache = null, cacheAt = 0;
+  OS.store = {
+    info: STORE, cmpVer: cmpVer,
+    // ストアのファイルを取る（Pages → raw → プロキシ）。キャッシュされた古い一覧を避けるため ?t= を付ける
+    async text(rel) {
+      const errs = [];
+      for (const b of STORE.bases) {
+        try { const r = await OS.net.get(b + rel + (rel.endsWith('.json') ? '?t=' + Date.now() : ''), { timeout: 15000 }); return await r.text(); }
+        catch (e) { errs.push(new URL(b).host + ': ' + e.message); }
+      }
+      throw new Error('hStore につながりません（' + errs.join(' / ') + '）');
+    },
+    async catalog(force) {
+      if (cache && !force && Date.now() - cacheAt < 600000) return cache;
+      let j;
+      try { j = JSON.parse(await OS.store.text('index.json')); } catch (e) { throw e instanceof SyntaxError ? new Error('ストアの一覧（index.json）が壊れています') : e; }
+      if (!j || !Array.isArray(j.apps)) throw new Error('ストアの一覧（index.json）の形が違います');
+      cache = j.apps.filter(a => a && /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*){2,}$/.test(a.id)); cacheAt = Date.now();
+      return cache;
+    },
+    installed() { try { return JSON.parse(OS.fs.read(STORE.db)) || {}; } catch (e) { return {}; } },
+    _save(d) { OS.fs.mkdir(path.dir(STORE.db), { parents: true }); OS.fs.write(STORE.db, JSON.stringify(d, null, 1)); },
+    // 入れる（user は root。GUI は asRoot で確かめてから 'root' を渡す）
+    // 同じ ID を登録している、ほかのパッケージ（前に入れたサンプルなど）
+    conflict(a) { const o = OS.apps[a.app] || (a.type === 'cmd' && OS.commands[a.app]) || (a.type === 'de' && OS.sessions[a.app]); return o && o.pkg && o.pkg !== a.id + '.js' ? o.pkg : o && !o.pkg ? '（標準）' : null; },
+    async install(a, user, opt) {
+      OS.pkg._admin(user);
+      const other = OS.store.conflict(a);
+      if (other === '（標準）') throw new Error(a.app + ' は htmlOS の標準と同じ ID なので入れられません');
+      const code = await OS.store.text(a.id + '/app.js');
+      const h256 = await sha256(code);
+      if (h256 && a.sha256 && h256 !== a.sha256) throw new Error(a.id + ': ダウンロードした中身がストアの一覧と一致しません（sha256 が違う）。時間をおいてもう一度試してください');
+      if (other) { if (!(opt && opt.replace)) throw new Error(a.app + ' はパッケージ ' + other + ' が使っています。先に削除してください'); OS.pkg.remove(other, user); OS.store.forget(other); }
+      const n = OS.pkg.install(a.id + '.js', code, user);
+      const d = OS.store.installed(); d[a.id] = { version: a.version, sha256: h256 || a.sha256 || '', file: n, at: Date.now() }; OS.store._save(d);
+      return n;
+    },
+    remove(id, user) { OS.pkg.remove(id + '.js', user); OS.store.forget(id + '.js'); },
+    // パッケージを消したとき、ストアの記録からも消す
+    forget(file) { const d = OS.store.installed(); let ch = false; for (const k in d) if (d[k].file === file || k + '.js' === file) { delete d[k]; ch = true; } if (ch) OS.store._save(d); },
+    async updates(force) { const c = await OS.store.catalog(force), d = OS.store.installed(); return c.filter(a => d[a.id] && OS.pkg.list().includes(d[a.id].file) && cmpVer(d[a.id].version, a.version) < 0); },
+    issuesUrl: () => 'https://github.com/' + STORE.repo + '/issues',
+    guideUrl: () => 'https://github.com/' + STORE.repo + '/blob/main/hStore/README.md'
+  };
 
   OS.registerApp({
     id: 'hstore', name: 'hStore', icon: 'box', color: '#ed5b00', desc: 'パッケージマネージャ',
@@ -63,8 +92,8 @@
       const admin = () => true; // 追加・削除は誰でも始められるが、実行の直前に root のパスワードを確認する
       const win = OS.htui.open({ title: 'hStore', icon: 'box', w: 640, h: 460, app: 'hstore' });
       const pane = h('div', { class: 'pane' });
-      let tab = 'list';
-      const tabs = { list: 'インストール済み', add: '追加', sample: 'サンプル' }, tabBtns = {};
+      let tab = arg === 'list' || arg === 'add' ? arg : 'store', query = '';
+      const tabs = { store: 'ストア', list: 'インストール済み', add: '追加' }, tabBtns = {}; // 8.0: 「サンプル」はストアに移した（hBigClock・hColor）
       win.body.append(h('div', { class: 'tabs' }, Object.keys(tabs).map(k => (tabBtns[k] = h('button', { class: 'tab', type: 'button', onclick: () => { tab = k; render(); } }, tabs[k])))), pane);
       const pc = h('input', { type: 'file', accept: '.js,text/javascript', id: 'hst-file-' + win.pid, style: 'display:none' });
       pc.addEventListener('change', async () => { const f = pc.files[0]; pc.value = ''; if (f) install(f.name, await f.text(), 'PCのファイル ' + f.name); });
@@ -82,7 +111,59 @@
           OS.notify({ app: 'hStore', icon: 'box', title: 'インストールしました', body: n }); tab = 'list'; render();
         } catch (e) { ui.alert(e.message); }
       }
+      // ストアのアプリを入れる・更新する
+      async function storeInstall(a, upd) {
+        const perms = (a.permissions || []).filter(k => STORE.perms[k]);
+        const ok = await ui.modal({ title: (upd ? '更新: ' : 'インストール: ') + a.name, width: 460, body: [
+          h('div', { class: 'hs-dhead' }, h('span', { class: 'app-ico', style: 'width:48px;height:48px;border-radius:12px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon || 'grid', 28)),
+            h('div', null, h('b', null, a.name + ' ' + a.version), h('small', null, a.id + ' ・ ' + (a.author || '作者不明') + (a.license ? ' ・ ' + a.license : '')))),
+          h('p', { class: 'modal-msg' }, a.desc || ''),
+          perms.length ? h('div', { class: 'hs-perms' }, h('b', null, 'このアプリは次のことをします'), h('ul', null, perms.map(k => h('li', null, STORE.perms[k])))) : h('p', { class: 'modal-msg' }, '特別な権限は使いません。'),
+          h('p', { class: 'modal-msg note-warn' }, 'hStore のアプリは審査に合格したものですが、パッケージは htmlOS の中のファイルと設定を読み書きできます。'),
+          h('p', { class: 'modal-msg' }, h('a', { href: 'https://github.com/' + STORE.repo + '/blob/main/hStore/' + a.id + '/app.js', target: '_blank', rel: 'noopener' }, 'ソースコードを GitHub で見る'))],
+          buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: upd ? '更新' : 'インストール', primary: true, value: true }] });
+        if (!ok) return;
+        const other = OS.store.conflict(a);
+        if (other && other !== '（標準）' && !(await ui.confirm('同じアプリ（' + a.app + '）を、いま入っているパッケージ ' + other + ' が使っています。' + other + ' を削除して、ストアの ' + a.name + ' に置き換えますか?', { ok: '置き換える', title: 'パッケージの置き換え' }))) return;
+        if (!(await ui.asRoot(a.name + ' を' + (upd ? '更新' : 'インストール') + 'します。'))) return;
+        try {
+          OS.htui.wins.filter(w => w.app === a.app).forEach(w => w.close(true));
+          await OS.store.install(a, 'root', { replace: true });
+          OS.notify({ app: 'hStore', icon: 'box', title: (upd ? '更新しました' : 'インストールしました'), body: a.name + ' ' + a.version });
+        } catch (e) { ui.alert(e.message); }
+        render();
+      }
       const pages = {
+        store() {
+          const list = h('div', { class: 'hs-list' }, h('p', { class: 'hs-msg' }, 'ストアを読み込んでいます…'));
+          const search = h('input', { class: 'inp', type: 'search', id: 'hst-q-' + win.pid, placeholder: 'アプリを検索', 'aria-label': 'アプリを検索', value: query });
+          const paint = apps => {
+            list.textContent = '';
+            const d = OS.store.installed(), have = OS.pkg.list(), q = query.trim().toLowerCase();
+            const shown = apps.filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
+            if (!shown.length) { list.append(h('p', { class: 'hs-msg' }, apps.length ? '見つかりませんでした。' : 'まだアプリがありません。')); return; }
+            shown.forEach(a => {
+              const mine = d[a.id] && have.includes(d[a.id].file), upd = mine && cmpVer(d[a.id].version, a.version) < 0;
+              list.append(h('div', { class: 'hs-card' },
+                h('span', { class: 'app-ico', style: 'width:44px;height:44px;border-radius:11px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon || 'grid', 24)),
+                h('div', { class: 'hs-info' }, h('b', null, a.name), h('small', null, (a.author || '') + ' ・ ' + a.version + (a.size ? ' ・ ' + Math.max(1, Math.round(a.size / 1024)) + ' KB' : '')), h('span', null, a.desc || ''),
+                  (a.permissions || []).length ? h('small', { class: 'hs-perm' }, OS.icon('shield', 12), (a.permissions || []).map(k => STORE.perms[k] || k).join('・')) : null),
+                h('div', { class: 'hs-act' },
+                  upd ? h('button', { class: 'btn small primary', type: 'button', onclick: () => storeInstall(a, true) }, '更新') : null,
+                  mine ? h('button', { class: 'btn small', type: 'button', onclick: () => { try { OS.htui.run(a.app); } catch (e) { ui.alert(e.message); } } }, '開く')
+                    : h('button', { class: 'btn small primary', type: 'button', onclick: () => storeInstall(a, false) }, 'インストール'))));
+            });
+          };
+          let apps = [];
+          search.addEventListener('input', () => { query = search.value; paint(apps); });
+          const load = force => OS.store.catalog(force).then(a => { apps = a; paint(apps); }, e => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, e.message), h('p', { class: 'hs-msg' }, '学校などで github.io が使えないときは、設定 → ネットワーク のプロキシを使って取りに行きます。')); });
+          pane.append(h('div', { class: 'hs-bar' }, search,
+            h('button', { class: 'btn small', type: 'button', onclick: () => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, '読み込んでいます…')); load(true); } }, OS.icon('reload', 14), '再読み込み'),
+            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => window.open(OS.store.guideUrl(), '_blank', 'noopener') }, OS.icon('share', 14), 'アプリを公開するには')),
+            list,
+            h('p', { class: 'hs-foot' }, '審査に合格したアプリだけが並びます。自分のアプリは HTUi Studio の「hStore に送信」から申請でき、2 週間ごとの審査に合格すると公開されます。'));
+          load(false);
+        },
         list() {
           const rows = Object.values(OS.apps).map(a => h('tr', null,
             h('td', null, h('span', { class: 'app-ico', style: 'width:28px;height:28px;border-radius:7px;background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, 16))),
@@ -92,7 +173,7 @@
               a.pkg ? h('button', { class: 'btn small danger', type: 'button', disabled: !admin(), onclick: async () => {
                 if (!(await ui.confirm(a.pkg + '（' + a.name + '）を削除しますか?', { ok: '削除', danger: true, title: 'パッケージの削除' }))) return;
                 if (!(await ui.asRoot(a.pkg + ' を削除します。'))) return;
-                try { OS.htui.wins.filter(w => w.app === a.id).forEach(w => w.close(true)); OS.pkg.remove(a.pkg, 'root'); render(); } catch (e) { ui.alert(e.message); }
+                try { OS.htui.wins.filter(w => w.app === a.id).forEach(w => w.close(true)); OS.pkg.remove(a.pkg, 'root'); OS.store.forget(a.pkg); render(); } catch (e) { ui.alert(e.message); }
               } }, '削除') : null)));
           // 読み込めなかったパッケージ（標準のアプリと同じ ID など）。消せるように出しておく
           const broken = Object.keys(OS.pkg.errors).filter(n => OS.pkg.list().includes(n)).map(n => h('tr', null,
@@ -102,7 +183,7 @@
             h('td', { class: 'num' }, h('button', { class: 'btn small danger', type: 'button', onclick: async () => {
               if (!(await ui.confirm(n + ' を削除しますか?', { ok: '削除', danger: true, title: 'パッケージの削除' }))) return;
               if (!(await ui.asRoot(n + ' を削除します。'))) return;
-              try { OS.pkg.remove(n, 'root'); render(); } catch (e) { ui.alert(e.message); }
+              try { OS.pkg.remove(n, 'root'); OS.store.forget(n); render(); } catch (e) { ui.alert(e.message); }
             } }, '削除'))));
           pane.append(h('p', null, 'システムのアプリは /sys/apps、あとから入れたパッケージは /apps にあります。'), h('table', { class: 'tbl' }, h('tbody', null, broken, rows)));
         },
@@ -123,14 +204,6 @@
             h('div', null, h('button', { class: 'btn primary', type: 'button', onclick: () => {
               try { const p = fsx.unique(home + '/Documents/myapp.js'); fsx.write(p, TEMPLATE); OS.htui.run('hedit', p); } catch (e) { ui.alert(e.message); }
             } }, 'ひな形を作って hedit で開く')));
-        },
-        sample() {
-          const have = OS.pkg.list();
-          pane.append(h('p', null, 'hStore に同梱されている小さなサンプルです。インストールすると /apps にソースが置かれるので、作り方の参考にもなります。'),
-            h('table', { class: 'tbl' }, h('tbody', null, CATALOG.map(c => h('tr', null,
-              h('td', null, h('b', null, c.name), h('br'), h('small', { style: 'color:var(--ink-2)' }, c.desc)),
-              h('td', null, h('span', { class: 'badge' }, have.includes(c.file) ? 'インストール済み' : c.file)),
-              h('td', { class: 'num' }, h('button', { class: 'btn small', type: 'button', disabled: !admin(), onclick: () => install(c.file, c.code, 'hStore 同梱のサンプル') }, have.includes(c.file) ? '入れ直す' : 'インストール')))))));
         }
       };
       function render() {
@@ -140,6 +213,8 @@
         Array.from(pane.childNodes).slice(before).forEach(n => { if (n.nodeType === 3 && n.nodeValue === 'null') n.remove(); });
       }
       win.onFocus = () => { if (tab === 'list') render(); };
+      // 起動したら、入れているストアのアプリに更新がないか見ておく（タブに印を付ける）
+      OS.store.updates(false).then(u => { if (u.length) tabBtns.store.textContent = 'ストア（更新 ' + u.length + '）'; }, () => { /* つながらなくてもよい */ });
       render();
       return win;
     }

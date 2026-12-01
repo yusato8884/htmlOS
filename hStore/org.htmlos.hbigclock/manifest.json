@@ -1,0 +1,15 @@
+{
+  "id": "org.htmlos.hbigclock",
+  "name": "hBigClock",
+  "version": "1.0.0",
+  "type": "app",
+  "app": "hbigclock",
+  "desc": "大きなデジタル時計",
+  "author": "htmlOS",
+  "license": "MIT",
+  "icon": "clock",
+  "color": "#613583",
+  "permissions": [],
+  "minOS": "8.0.0",
+  "main": "app.js"
+}

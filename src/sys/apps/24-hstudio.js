@@ -171,6 +171,57 @@
       }
       return b;
     },
+    // ---- hStore への申請（8.0）。ストアのパッケージは hStore/<ID>/manifest.json と app.js
+    store: {
+      repo: 'yusato8884/htmlOS',
+      idRe: /^[a-z][a-z0-9]*(\.[a-z0-9][a-z0-9-]*){2,}$/,
+      licenses: ['MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'MPL-2.0', 'GPL-3.0', 'LGPL-3.0', 'CC0-1.0', 'Unlicense'],
+      perms: { network: 'インターネットに接続する', files: 'ホームの外のファイルを読み書きする', system: 'htmlOS の設定を変える' },
+      // コードから、要りそうな権限を見つける（審査ツールと同じ決まり）
+      need(code) {
+        const r = [];
+        if (/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|OS\.net\.|navigator\.sendBeacon/.test(code)) r.push('network');
+        if (/OS\.fs\.(write|rm|mkdir|mv|cp|chmod|chown)\s*\(/.test(code)) r.push('files');
+        if (/OS\.config\.set\s*\(|OS\.htui\.setPrefs\s*\(/.test(code)) r.push('system');
+        return r;
+      },
+      guide: () => 'https://github.com/yusato8884/htmlOS/blob/main/hStore/README.md'
+    },
+    // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json と app.js（ビルドしたもの）を書く
+    package(fsx, proj, info) {
+      const b = S.build(fsx, proj), m = proj.meta;
+      if (!b.ok) return b;
+      if (!S.store.idRe.test(info.id) || info.id.length > 64) throw new Error('ID は com.example.appname のような形にしてください（英小文字・数字・-、ドットで 3 つ以上）');
+      const man = { id: info.id, name: m.name, version: m.version, type: m.type, app: m.id, desc: m.desc || '', author: info.author, license: info.license,
+        icon: m.icon, color: m.color, permissions: info.permissions || [], minOS: OS.version, main: 'app.js' };
+      const dir = proj.dir + '/hstore/' + info.id;
+      fsx.mkdir(dir, { parents: true });
+      fsx.write(dir + '/manifest.json', JSON.stringify(man, null, 2) + '\n');
+      fsx.write(dir + '/app.js', b.code);
+      b.manifest = man; b.dir = dir;
+      b.log.push({ lv: 'ok', s: '申請するパッケージを作りました: ' + dir + '/（manifest.json・app.js）' });
+      return b;
+    },
+    // 申請の Issue の本文。長すぎて URL に入らないときは null（zip を添付してもらう）
+    issueBody(man, code, note, attach) {
+      let f = '````'; while (code.includes(f)) f += '`';
+      const L = [
+        '<!-- hstore-submission v1 -->',
+        '**hStore へのアプリの申請**（HTUi Studio ' + S.version + ' から送信）', '',
+        '- 名前: ' + man.name, '- ID: `' + man.id + '`', '- 版: ' + man.version, '- 種類: ' + ((TYPES[man.type] || {}).label || man.type),
+        '- 作者: ' + man.author, '- ライセンス: ' + man.license,
+        '- 権限: ' + (man.permissions.length ? man.permissions.map(k => k + '（' + S.store.perms[k] + '）').join('、') : 'なし'), '',
+        '### 説明・権限が必要な理由', note || '（なし）', '',
+        '### manifest.json', '```json', JSON.stringify(man, null, 2), '```', ''
+      ];
+      if (attach) L.push('### app.js', '**manifest.json と app.js を入れた zip（' + man.id + '.zip）を、この下にドラッグして添付してください。**', '');
+      else L.push('### app.js', f + 'js', code.replace(/\n$/, ''), f, '');
+      L.push('- [x] 審査条件（hStore/README.md）を読みました', '- [x] 自分で作ったアプリで、公開してよいものです');
+      return L.join('\n');
+    },
+    issueUrl(man, body) {
+      return 'https://github.com/' + S.store.repo + '/issues/new?labels=hstore-submission&title=' + encodeURIComponent('[hStore 申請] ' + man.name + ' ' + man.version + '（' + man.id + '）') + '&body=' + encodeURIComponent(body);
+    },
     // インストール: /apps にパッケージとして入れる（user は root か、asRoot で確認したあとの 'root'）
     install(fsx, proj, user) {
       const b = S.build(fsx, proj);
@@ -210,14 +261,15 @@
       const win = OS.htui.open({ title: 'HTUi Studio', icon: 'studio', w: 1000, h: 640, app: 'hstudio', buttons: [
         { icon: 'play', label: '実行', title: '実行（F5）: インストールせずに試す', onclick: () => doRun() },
         { icon: 'hammer', title: 'ビルド（Ctrl+B）', onclick: () => doBuild() },
-        { icon: 'box', title: 'インストール（/apps に入れる）', onclick: () => doInstall() }
+        { icon: 'box', title: 'インストール（/apps に入れる）', onclick: () => doInstall() },
+        { icon: 'share', title: 'hStore に送信（申請）', onclick: () => doSubmit() }
       ] });
       const [cbRun, cbBuild, cbInst] = win.captionButtons;
       const tb = (icon, label, fn, title) => h('button', { class: 'tbtn', type: 'button', title: title || label, onclick: fn }, icon ? OS.icon(icon, 16) : null, label);
       const scheme = h('span', { class: 'hx-scheme' });
       const toolbar = h('div', { class: 'toolbar' },
         tb('plus', '新規', () => newProject()), tb('folder', '開く', () => openProject()), tb('save', '保存', () => saveAll()),
-        h('span', { class: 'sep' }), tb('play', '実行', () => doRun(), '実行（F5）'), tb('hammer', 'ビルド', () => doBuild(), 'ビルド（Ctrl+B）'), tb('box', 'インストール', () => doInstall()),
+        h('span', { class: 'sep' }), tb('play', '実行', () => doRun(), '実行（F5）'), tb('hammer', 'ビルド', () => doBuild(), 'ビルド（Ctrl+B）'), tb('box', 'インストール', () => doInstall()), tb('share', 'hStore に送信', () => doSubmit(), 'hStore に送信（申請）: 2 週間ごとの審査に合格すると公開されます'),
         h('span', { class: 'sep' }), scheme);
       const nav = h('div', { class: 'hx-nav' });
       const ta = h('textarea', { class: 'he-text hx-code', spellcheck: 'false', id: 'hx-code-' + win.pid, 'aria-label': 'コード' });
@@ -443,6 +495,58 @@
         if (!(await ui.asRoot(proj.meta.id + '.js をインストールします。'))) return;
         try { const r = S.install(fsx, proj, 'root'); r.log.slice(-1).forEach(log); OS.notify({ app: 'HTUi Studio', icon: 'box', title: 'インストールしました', body: proj.meta.name }); }
         catch (e) { err(e); }
+      }
+
+      // hStore に送信（8.0）: パッケージを作って、GitHub に申請の Issue を開く
+      async function doSubmit() {
+        if (!proj || !saveAll(true)) return;
+        const b0 = S.build(fsx, proj); logAll(b0);
+        if (!b0.ok) return;
+        const m = proj.meta, cfgPath = OS.users.home(user) + '/.config/hstudio-dev.json';
+        let dev = {}; try { dev = JSON.parse(fsx.read(cfgPath)); } catch (e) { /* 初めて */ }
+        const prefix = dev.prefix || 'com.' + user.replace(/[^a-z0-9]/g, '') ;
+        const idIn = h('input', { class: 'inp', id: 'hx-sid-' + win.pid, value: dev.ids && dev.ids[m.id] || prefix + '.' + m.id.replace(/-/g, ''), spellcheck: 'false' });
+        const auIn = h('input', { class: 'inp', id: 'hx-sau-' + win.pid, value: dev.author || user });
+        const lic = h('select', { class: 'sel', id: 'hx-slic-' + win.pid }, S.store.licenses.map(l => h('option', { value: l, selected: l === (dev.license || 'MIT') }, l)));
+        const need = S.store.need(b0.code);
+        const pchecks = Object.keys(S.store.perms).map(k => { const c = h('input', { type: 'checkbox', value: k, checked: need.includes(k) }); return h('label', { class: 'hx-perm', title: S.store.perms[k] }, c, k + (need.includes(k) ? ' ●' : '')); });
+        const note = h('textarea', { class: 'inp', id: 'hx-snote-' + win.pid, rows: 2, placeholder: 'どんなアプリか、権限が必要な理由など（審査で読みます）' });
+        const agree = h('input', { type: 'checkbox', id: 'hx-sagree-' + win.pid });
+        const msg = h('p', { class: 'modal-msg', style: 'color:#c01c28' });
+        const go = await ui.modal({ title: 'hStore に送信', width: 520, body: [
+          h('p', { class: 'modal-msg' }, m.name + ' ' + m.version + ' を申請します。GitHub に Issue が開くので「Submit new issue」を押してください（GitHub のアカウントが必要）。毎月 1 日と 15 日の審査に合格すると hStore に並びます。'),
+          h('label', { class: 'hx-field' }, h('span', null, 'アプリの ID（com.example.appname の形。公開したあとは変えられません）'), idIn),
+          h('div', { class: 'hx-row2' }, h('label', { class: 'hx-field' }, h('span', null, '作者名'), auIn), h('label', { class: 'hx-field' }, h('span', null, 'ライセンス'), lic)),
+          h('div', { class: 'hx-field' }, h('span', null, '権限（コードで使っているものに印が付いています）'), h('div', { class: 'hx-perms' }, pchecks)),
+          h('label', { class: 'hx-field' }, h('span', null, '審査へのメモ'), note),
+          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), target: '_blank', rel: 'noopener' }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
+          buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: '申請の Issue を開く', primary: true, value: () => {
+            if (!S.store.idRe.test(idIn.value.trim())) { msg.textContent = 'ID は com.example.appname のような形にしてください'; return ui.KEEP; }
+            if (!auIn.value.trim()) { msg.textContent = '作者名を入れてください'; return ui.KEEP; }
+            if (!agree.checked) { msg.textContent = '審査条件を読んで、チェックを入れてください'; return ui.KEEP; }
+            return true;
+          } }] });
+        if (!go) return;
+        const info = { id: idIn.value.trim(), author: auIn.value.trim(), license: lic.value, permissions: pchecks.map(l => l.firstChild).filter(c => c.checked).map(c => c.value) };
+        try {
+          dev.prefix = info.id.split('.').slice(0, -1).join('.'); dev.author = info.author; dev.license = info.license; (dev.ids = dev.ids || {})[m.id] = info.id;
+          fsx.mkdir(path.dir(cfgPath), { parents: true }); fsx.write(cfgPath, JSON.stringify(dev, null, 1));
+          const b = S.package(fsx, proj, info); logAll(b);
+          if (!b.ok) return;
+          let body = S.issueBody(b.manifest, b.code, note.value.trim(), false), url = S.issueUrl(b.manifest, body);
+          if (url.length > 7500) {
+            // URL に入りきらないので zip にして添付してもらう
+            const u8 = await OS.archive.build(OS.archive.gather(fsx, [{ path: b.dir + '/manifest.json', name: info.id + '/manifest.json' }, { path: b.dir + '/app.js', name: info.id + '/app.js' }]), 'zip');
+            const zp = proj.dir + '/hstore/' + info.id + '.zip';
+            fsx.write(zp, 'data:application/zip;base64,' + OS.archive.bytesToB64(u8), { bin: true });
+            const a = h('a', { href: URL.createObjectURL(new Blob([u8], { type: 'application/zip' })), download: info.id + '.zip' }); document.body.append(a); a.click(); a.remove();
+            body = S.issueBody(b.manifest, b.code, note.value.trim(), true); url = S.issueUrl(b.manifest, body);
+            log('warn', 'app.js が大きいので zip にしました: ' + zp + '（PC にもダウンロードしました）。開いた Issue に zip をドラッグして添付してください');
+          }
+          window.open(url, '_blank', 'noopener');
+          log('ok', 'GitHub に申請の Issue を開きました。内容を確かめて「Submit new issue」を押すと申請が届きます');
+          stInfo.textContent = 'hStore に申請: ' + info.id;
+        } catch (e) { err(e); }
       }
 
       win.onClose = async () => {

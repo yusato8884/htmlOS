@@ -1,0 +1,15 @@
+{
+  "id": "org.htmlos.hcolor",
+  "name": "hColor",
+  "version": "1.0.0",
+  "type": "app",
+  "app": "hcolor",
+  "desc": "色を選んで HEX / RGB を表示",
+  "author": "htmlOS",
+  "license": "MIT",
+  "icon": "image",
+  "color": "#e62d42",
+  "permissions": [],
+  "minOS": "8.0.0",
+  "main": "app.js"
+}
