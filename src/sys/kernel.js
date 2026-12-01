@@ -1355,6 +1355,9 @@
   //   CORS プロキシは外部の無料サービスなので、よく止まる。上から順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使う（ほかは取りやめる）。
   //   うまくいったプロキシは覚えておき、次からは最初に試す。
   //   書き方: {url} がエンコードした URL に置き換わる。後ろに「 json:キー」を付けると、JSON で返すプロキシの そのキー を中身として使う
+  //   後ろに「 cookie」を付けたプロキシ（または返事に X-Relay-Features: cookie を付けるプロキシ）は、サイトの cookie を運べるものとして扱う（8.0.2）:
+  //     送るとき: 請求のヘッダー X-Relay-Cookie に「名前=値; …」→ プロキシがサイトへの Cookie にする
+  //     受け取るとき: プロキシが、サイトの Set-Cookie（リダイレクトの途中のものも）を JSON の配列にして X-Relay-Set-Cookie で返す。最後の URL は X-Relay-Final-Url
   const OLD_PROXIES = [['https://corsproxy.io/?url={url}', 'https://api.allorigins.win/raw?url={url}', 'https://api.codetabs.com/v1/proxy?quest={url}']]; // 5.1.1 までの既定
   // 試す順番は起動時に決める（proxyrank.service が各プロキシで example.com を取ってみて、届いたものを速い順に。届かなかったものは最後）
   let ranked = null;
@@ -1366,20 +1369,41 @@
     return l;
   };
   const hostOf = u => { try { return new URL(u).host; } catch (e) { return u; } };
+  // プロキシの書き方を分ける: { url（テンプレート）, json（キー）, cookie（cookie を運べる） }
+  const caps = new Set(); // 返事で「cookie を運べる」と分かったプロキシ
+  const tplOf = t => { const m = String(t || ''); return { url: m.replace(/\s+(json:[\w.]+|cookie)(?=\s|$)/g, '').trim(), json: (m.match(/\s+json:([\w.]+)/) || [])[1], cookie: /\s+cookie(\s|$)/.test(m) || caps.has(m) }; };
+  const fill = (t, url) => tplOf(t).url.replace('{rawurl}', url).replace('{url}', encodeURIComponent(url));
+  // cookie を運ぶ: jar = { header(url) → 'a=1; b=2', take([Set-Cookie...], url) }
+  const relayCookies = (tpl, r, jar, url) => {
+    const f = (r.headers.get('x-relay-features') || '').toLowerCase();
+    if (/\bcookie\b/.test(f)) caps.add(tpl);
+    if (!jar) return;
+    const sc = r.headers.get('x-relay-set-cookie');
+    if (!sc) return;
+    let list; try { list = JSON.parse(sc); } catch (e) { list = sc.split(/\n/); }
+    if (!Array.isArray(list)) list = [String(list)];
+    try { jar.take(list.filter(x => typeof x === 'string' && x), r.headers.get('x-relay-final-url') || url); } catch (e) { /* 覚えられなくても続ける */ }
+  };
   const PROXY_ERR = [401, 403, 407, 408, 429, 451, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530];
   OS.net = {
     defaults: DEFAULT_PROXIES,
     list: proxyList,
-    proxied(url) { return proxyList().map(t => t.split(/\s+json:/)[0].trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url))); },
-    // 1 つの URL を取りに行く。tpl はプロキシの書き方（直接なら null）
-    async _one(url, tpl, signal, timeout, any) {
-      const jsonKey = tpl && (tpl.match(/\s+json:([\w.]+)\s*$/) || [])[1];
-      const u = tpl ? tpl.split(/\s+json:/)[0].trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url)) : url;
+    proxied(url) { return proxyList().map(t => fill(t, url)); },
+    tplOf: tplOf,
+    // cookie を運べるプロキシがあるか
+    cookieProxies() { return proxyList().filter(t => tplOf(t).cookie); },
+    // 1 つの URL を取りに行く。tpl はプロキシの書き方（直接なら null）。jar: cookie を運ぶとき（上の説明）
+    async _one(url, tpl, signal, timeout, any, jar) {
+      const T = tplOf(tpl), jsonKey = tpl && T.json;
+      const u = tpl ? fill(tpl, url) : url;
+      const hd = {};
+      if (tpl && jar && T.cookie) { const c = jar.header(url); if (c) hd['X-Relay-Cookie'] = c; }
       const ac = new AbortController(), stop = () => ac.abort();
       if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', stop, { once: true }); }
       const tm = setTimeout(() => { ac.timedOut = true; ac.abort(); }, timeout);
       try {
-        const r = await fetch(u, { signal: ac.signal, credentials: 'omit' });
+        const r = await fetch(u, { signal: ac.signal, credentials: 'omit', headers: hd });
+        if (tpl) relayCookies(tpl, r, jar, url);
         // any: サイトの 404 なども返す（ページのスクリプト用）。ただしプロキシ自身のエラーらしいものは次を試す
         if (!r.ok && !(any && !jsonKey && (!tpl || !PROXY_ERR.includes(r.status)))) throw new Error('HTTP ' + r.status);
         if (!jsonKey) { await r.clone().arrayBuffer(); return r; } // 中身まで届くのを確かめる
@@ -1392,15 +1416,18 @@
     },
     async get(url, opt) {
       opt = opt || {};
-      const tpls = order();
-      const tries = (opt.direct === false ? [] : [null]).concat(tpls);
+      let tpls = order();
+      // cookie を運ぶときは、運べるプロキシを先に（直接だと cookie を送れないので、その後）
+      const ck = opt.jar ? tpls.filter(t => tplOf(t).cookie) : [];
+      if (ck.length) tpls = tpls.filter(t => !ck.includes(t));
+      const tries = ck.concat(opt.direct === false ? [] : [null]).concat(tpls);
       const all = new AbortController(), errs = [], timeout = opt.timeout || 20000, gap = opt.gap == null ? 2000 : opt.gap;
       return new Promise((res, rej) => {
         let left = tries.length, done = false, idx = 0, timer = 0;
         const next = () => {
           if (done || idx >= tries.length) return;
-          const tpl = tries[idx++], name = tpl ? hostOf(tpl.split(/\s+json:/)[0].replace(/\{(raw)?url\}/, '')) : '直接';
-          OS.net._one(url, tpl, all.signal, timeout, opt.any).then(r => {
+          const tpl = tries[idx++], name = tpl ? hostOf(tplOf(tpl).url.replace(/\{(raw)?url\}/, '')) : '直接';
+          OS.net._one(url, tpl, all.signal, timeout, opt.any, opt.jar).then(r => {
             if (done) return; done = true; clearTimeout(timer); all.abort();
             res(r);
           }, e => {
@@ -1418,17 +1445,22 @@
     // POST など。直接 → プロキシ（JSON で返すものは除く）の順に試す
     async send(url, opt) {
       opt = opt || {};
-      const tpls = [null].concat(order().filter(t => !/\sjson:/.test(t)));
+      let tpls = order().filter(t => !tplOf(t).json);
+      const ck = opt.jar ? tpls.filter(t => tplOf(t).cookie) : [];
+      tpls = ck.concat([null], tpls.filter(t => !ck.includes(t)));
       const errs = [];
       for (const tpl of tpls) {
-        const u = tpl ? tpl.trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url)) : url;
+        const u = tpl ? fill(tpl, url) : url;
         const ac = new AbortController(), tm = setTimeout(() => ac.abort(), opt.timeout || 20000);
         try {
-          const r = await fetch(u, { method: opt.method || 'POST', headers: opt.headers || {}, body: opt.body == null ? undefined : opt.body, signal: ac.signal, credentials: 'omit' });
+          const hd = Object.assign({}, opt.headers || {});
+          if (tpl && opt.jar && tplOf(tpl).cookie) { const c = opt.jar.header(url); if (c) hd['X-Relay-Cookie'] = c; }
+          const r = await fetch(u, { method: opt.method || 'POST', headers: hd, body: opt.body == null ? undefined : opt.body, signal: ac.signal, credentials: 'omit' });
           if (tpl && PROXY_ERR.includes(r.status)) throw new Error('HTTP ' + r.status);
+          if (tpl) relayCookies(tpl, r, opt.jar, url);
           await r.clone().arrayBuffer();
           return r;
-        } catch (e) { errs.push((tpl ? hostOf(tpl.replace(/\{(raw)?url\}.*$/, '')) : '直接') + ': ' + (e.name === 'AbortError' ? 'タイムアウト' : e.message)); }
+        } catch (e) { errs.push((tpl ? hostOf(tplOf(tpl).url.replace(/\{(raw)?url\}.*$/, '')) : '直接') + ': ' + (e.name === 'AbortError' ? 'タイムアウト' : e.message)); }
         finally { clearTimeout(tm); }
       }
       throw new Error('送信できませんでした（' + errs.join(' / ') + '）');

@@ -4,6 +4,30 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 8.1.0 の新しいところ
+
+- **hBrowser でブラウザーの権限が使えるように**: サイトが カメラ・マイク・画面の共有・位置情報・通知・クリップボード・MIDI 機器 などを初めて使うとき、hBrowser が「許可／今回だけ許可／ブロック」を聞き、サイトごとに覚えます（`~/.config/hbrowser-sitedata.json`）
+  - ☆ メニューの「このサイトの権限」（または「サイトのデータ」の「権限」）で、権限ごとに「許可・確認する・ブロック」を変えられます
+  - **プロキシモード**: ページ（どこのものでもないオリジン）からは使えない機能を、hBrowser が代わりに使って渡します
+    - 位置情報・通知（htmlOS の通知に出ます）・クリップボード・権限の問い合わせ（`navigator.permissions.query`）
+    - カメラ・マイク・画面の共有は、htmlOS が取った映像と音を WebRTC（同じパソコンの中だけ）でページに渡します
+    - MIDI 機器（入力と出力）
+    - 全画面表示・自動再生・画面を消さない・ピクチャー イン ピクチャー・ゲームパッド・センサー
+    - USB・シリアル・HID・Bluetooth はプロキシモードでは使えません（案内が出ます。直接モードで使えます）
+  - **直接モード**: 「ブロック」にしていない権限をサイトに任せます（iframe の `allow`）。このときは、ブラウザー自身も許可を聞くことがあります
+  - 初めてのときは、ブラウザー自身（Chrome など）も htmlOS に対して許可を聞きます
+- 8.0.2（サーバーの cookie の保存・サイトのデータを見る）も入っています
+
+## htmlOS 8.0.2 の新しいところ
+
+- **hBrowser がサーバーの cookie（ログインなど）も保存するように**: プロキシモードで、サイトが送る cookie（Set-Cookie）を覚えて、次からそのサイトに送ります。ログインしたサイトは、hBrowser を閉じても htmlOS を再起動してもログインしたままです（`~/.config/hbrowser-sitedata.json`、本人だけが読める 600）
+  - **cookie を運べる CORS プロキシが必要です**。ブラウザの決まりで、プロキシを通すと Set-Cookie はページから見えず、Cookie も付けられないためです。プロキシ側で次のようにします
+    - 請求のヘッダー `X-Relay-Cookie` の中身を、サイトへの `Cookie` にする
+    - サイトの `Set-Cookie`（リダイレクトの途中のものも全部）を JSON の配列にして `X-Relay-Set-Cookie` で返し、最後の URL を `X-Relay-Final-Url` で返す
+    - CORS: `Access-Control-Allow-Headers` に `X-Relay-Cookie`、`Access-Control-Expose-Headers` に `X-Relay-Set-Cookie, X-Relay-Final-Url, X-Relay-Features` を入れる。返事に `X-Relay-Features: cookie` を付ける（付けないときは、設定 → ネットワーク のプロキシの行の後ろに「 cookie」と書く）
+  - HttpOnly の cookie はページのスクリプト（`document.cookie`）からは見えず、サイトへの請求にだけ付けます。Domain・Path・Expires・Max-Age・Secure も見ます
+- **サイトのデータの中身を見られるように**: ☆ メニューの「サイトのデータ（cookie など）」で、サイトごとの「見る」から、サーバーの cookie・ページが書いた cookie・localStorage の中身（期限や HttpOnly も）を確かめられます
+
 ## htmlOS 8.0.1 の新しいところ
 
 - **hStore の審査条件を hBrowser で開く**: hStore の「アプリを公開するには（審査条件）」と、HTUi Studio の「hStore に送信」の「審査条件」は、hBrowser で開くようになりました

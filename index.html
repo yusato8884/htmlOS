@@ -1755,7 +1755,12 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       const status = h('span', { class: 'grow' });
       const wv = OS.htui.WebView({
         proxy: cfg.proxy, label: 'ページ',
-        siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）
+        siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）。権限も（8.1）
+        // サイトが権限（カメラ・位置情報など）を初めて使うとき、許可するか聞く（8.1）。'allow'（覚える）/ 'once'（今回だけ）/ 'block'（覚える）
+        onpermission: q => ui.modal({ parent: win, title: '権限のリクエスト', width: 440, body: [
+          h('div', { class: 'hb-perm-ask' }, OS.icon('shield', 28), h('p', null, h('b', null, q.origin.replace(/^https?:\/\//, '')), ' が「', h('b', null, q.label), '」を使おうとしています。')),
+          h('p', { class: 'modal-msg' }, '選んだことは覚えておき、☆ メニューの「このサイトの権限」で変えられます。')],
+          buttons: [{ label: 'ブロック', value: 'block', cancel: true }, { label: '今回だけ許可', value: 'once' }, { label: '許可', primary: true, value: 'allow' }] }).then(v => v || 'block'),
         onstatus: t => { status.textContent = t; },
         onnavigate: u => go(u),
         ondownload: u => download(u),
@@ -1778,6 +1783,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           h('button', { class: 'tbtn', type: 'button', title: 'ブックマーク', 'aria-label': 'ブックマーク', onclick: e => OS.htui.menu(e.currentTarget, [
             { label: 'このページをブックマーク', icon: 'star', act: addMark },
             { label: 'hBrowser のホーム（ブックマーク一覧）', icon: 'home', act: () => go('about:hbrowser') },
+            { label: 'このサイトの権限', icon: 'shield', disabled: !/^https?:/i.test(cur), act: () => permDialog(new URL(wv.vurl || cur).origin) },
             { label: 'サイトのデータ（cookie など）', icon: 'trash', act: siteDataDialog }
           ].concat(cfg.marks.length ? [{ sep: true }] : [], cfg.marks.slice(0, 15).map(m => ({ label: m.title, icon: 'globe', act: () => go(m.url) }))), true) }, OS.icon('star', 16)),
           h('button', { class: 'tbtn', type: 'button', title: 'ダウンロード', 'aria-label': 'ダウンロード', onclick: e => OS.htui.menu(e.currentTarget, [
@@ -1907,13 +1913,42 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           const l = wv.siteData.list();
           if (!l.length) { box.append(h('p', { class: 'modal-msg' }, '保存してあるサイトのデータはありません。')); return; }
           l.sort((a, b) => a.origin.localeCompare(b.origin)).forEach(s => box.append(h('div', { class: 'hb-sd-row' },
-            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + s.cookies + ' 個・localStorage ' + s.local + ' 個')),
+            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + (s.cookies + (s.server || 0)) + ' 個' + (s.server ? '（うちサーバーの cookie ' + s.server + ' 個）' : '') + '・localStorage ' + s.local + ' 個')),
+            h('button', { class: 'btn small', type: 'button', onclick: () => siteDetail(s.origin) }, '見る'),
+            h('button', { class: 'btn small', type: 'button', onclick: () => permDialog(s.origin) }, '権限'),
             h('button', { class: 'btn small', type: 'button', onclick: () => { wv.siteData.clear(s.origin); paint(); } }, '消す'))));
         };
         paint();
         ui.modal({ parent: win, title: 'サイトのデータ', width: 460, body: [
-          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
+          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。サーバーの cookie（ログインなど）は、cookie を運べるプロキシ（設定 → ネットワーク）のときだけ保存されます。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
         buttons: [{ label: 'すべて消す', danger: true, value: () => { ui.confirm('保存してあるサイトのデータをすべて消しますか?（ログインしていたサイトは、ログアウトした状態になります）', { ok: 'すべて消す', danger: true }).then(ok => { if (ok) { wv.siteData.clear(); paint(); } }); return ui.KEEP; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
+      }
+      // サイトの権限（8.1）: 権限ごとに「許可・確認する・ブロック」を選ぶ
+      function permDialog(og) {
+        const P = wv.perms.list, cur0 = wv.perms.all(og), raw = {};
+        Object.keys(P).forEach(k => { const v = wv.perms.get(og, k); raw[k] = v; });
+        const rows = Object.keys(P).map(k => {
+          const sel = h('select', { class: 'sel', 'aria-label': P[k].label, id: 'hb-perm-' + k + '-' + win.pid },
+            h('option', { value: 'allow', selected: cur0[k] === 'allow' }, '許可'), h('option', { value: 'ask', selected: cur0[k] === 'ask' }, '確認する'), h('option', { value: 'block', selected: cur0[k] === 'block' }, 'ブロック'));
+          sel.addEventListener('change', () => { wv.perms.set(og, k, sel.value === P[k].def ? null : sel.value); });
+          return h('div', { class: 'hb-perm-row' }, h('label', { for: sel.id }, P[k].label, P[k].def === 'allow' ? h('small', null, '（既定は許可）') : null), sel);
+        });
+        ui.modal({ parent: win, title: og.replace(/^https?:\/\//, '') + ' の権限', width: 460, body: [
+          h('p', { class: 'modal-msg' }, '「確認する」は、サイトが初めて使うときに聞きます。変えたあとは、ページを再読み込みすると反映されます。直接モードでは、「ブロック」以外のときにブラウザー自身も許可を聞くことがあります。'),
+          h('div', { class: 'hb-perms' }, rows)],
+          buttons: [{ label: 'すべて既定に戻す', value: () => { wv.perms.clear(og); ui.toast('既定に戻しました'); return true; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
+      }
+      // サイトのデータの中身を見る（8.0.2）
+      function siteDetail(og) {
+        const d = wv.siteData.detail(og), cut = v => { v = String(v); return v.length > 120 ? v.slice(0, 120) + '…' : v; };
+        const fmtExp = c => c.exp ? new Date(c.exp).toLocaleString('ja-JP') : 'セッション';
+        const rows = (title, list) => list.length ? [h('h3', { class: 'hb-sd-h' }, title + '（' + list.length + '）'), h('table', { class: 'tbl hb-sd-tbl' }, h('tbody', null, list))] : [];
+        const page = Object.keys(d.cookies).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.cookies[k])))));
+        const server = d.server.map(c => h('tr', null, h('td', null, h('b', null, c.name)), h('td', null, h('code', null, cut(c.value)), h('br'), h('small', null, (c.host ? '' : '.') + c.domain + c.path + ' ・ ' + fmtExp(c) + (c.http ? ' ・ HttpOnly' : '') + (c.secure ? ' ・ Secure' : '')))));
+        const local = Object.keys(d.local).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.local[k])))));
+        const body = [].concat(rows('サーバーの cookie', server), rows('ページが書いた cookie', page), rows('localStorage', local));
+        ui.modal({ parent: win, title: og.replace(/^https?:\/\//, '') + ' のデータ', width: 560, body: body.length ? body : [h('p', { class: 'modal-msg' }, 'データはありません。')],
+          buttons: [{ label: '閉じる', primary: true, cancel: true, value: true }] });
       }
       function addMark() {
         if (cur === 'about:home' || cur === 'about:hbrowser') { ui.toast('このページはブックマークできません'); return; }
@@ -2478,7 +2513,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           const ta = h('textarea', { class: 'inp st-area', id: 'st-proxies', spellcheck: 'false', disabled: !admin, 'aria-label': 'CORSプロキシ一覧' }, OS.net.list().join('\n'));
           page.append(h('h2', null, 'ネットワーク'), adminNote(),
             h('h3', null, 'CORSプロキシ'),
-            h('p', null, 'hBrowser のプロキシモードとダウンロード（wget を含む）で使います。起動時に各プロキシの速さを測って順番を決め（proxyrank.service）、その順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使います。{url} の部分がエンコードされたURLに、{rawurl} はそのままのURLに置き換わります。JSON で返すプロキシは、後ろに「 json:キー」を付けます（例: … json:contents）。いずれも外部の無料サービスなので、止まったり制限がかかったりすることがあります。'),
+            h('p', null, 'hBrowser のプロキシモードとダウンロード（wget を含む）で使います。起動時に各プロキシの速さを測って順番を決め（proxyrank.service）、その順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使います。{url} の部分がエンコードされたURLに、{rawurl} はそのままのURLに置き換わります。JSON で返すプロキシは、後ろに「 json:キー」を付けます（例: … json:contents）。サイトの cookie（ログインなど）を運べるプロキシは、後ろに「 cookie」を付けます（請求の X-Relay-Cookie をサイトへの Cookie にし、サイトの Set-Cookie を X-Relay-Set-Cookie で返すもの。返事に X-Relay-Features: cookie を付けるプロキシは、付けなくても分かります）。いずれも外部の無料サービスなので、止まったり制限がかかったりすることがあります。'),
             ta,
             h('div', { class: 'st-row' },
               h('button', { class: 'btn primary', type: 'button', disabled: !admin, onclick: () => { try { const l = ta.value.split('\n').map(s => s.trim()).filter(s => /\{(raw)?url\}/.test(s)); OS.config.set('proxies', l); ta.value = l.join('\n'); ui.toast('プロキシ設定を保存しました'); } catch (e) { err(e); } } }, '保存'),
@@ -7794,6 +7829,29 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   //   ・localStorage / sessionStorage / document.cookie をメモリ上のものに差し替える（同じウインドウでは同じサイトのものを覚えておく）
   //   ・history.pushState / replaceState は例外にせず、<base> を新しい URL にする（相対 URL が正しくなる）
   //   ・fetch / XMLHttpRequest / sendBeacon は親（hBrowser）に頼んで、直接かプロキシ経由で取ってくる
+  // ブラウザーの権限（8.1）。def: 既定（allow = 聞かずに許可、ask = 初めて使うときに聞く）。policy: iframe の allow に書く名前。inFrame: プロキシモードでも iframe の allow で使えるもの
+  const PERMS = {
+    camera: { label: 'カメラ', def: 'ask', policy: 'camera' },
+    microphone: { label: 'マイク', def: 'ask', policy: 'microphone' },
+    'display-capture': { label: '画面の共有', def: 'ask', policy: 'display-capture' },
+    geolocation: { label: '位置情報', def: 'ask', policy: 'geolocation' },
+    notifications: { label: '通知', def: 'ask' },
+    'clipboard-read': { label: 'クリップボードの読み取り', def: 'ask', policy: 'clipboard-read' },
+    'clipboard-write': { label: 'クリップボードへの書き込み', def: 'allow', policy: 'clipboard-write' },
+    midi: { label: 'MIDI 機器', def: 'ask', policy: 'midi' },
+    usb: { label: 'USB 機器', def: 'ask', policy: 'usb' },
+    serial: { label: 'シリアルポート', def: 'ask', policy: 'serial' },
+    hid: { label: 'HID 機器', def: 'ask', policy: 'hid' },
+    bluetooth: { label: 'Bluetooth', def: 'ask', policy: 'bluetooth' },
+    fullscreen: { label: '全画面表示', def: 'allow', policy: 'fullscreen', inFrame: true },
+    autoplay: { label: '音や動画の自動再生', def: 'allow', policy: 'autoplay', inFrame: true },
+    'screen-wake-lock': { label: '画面を消さない', def: 'allow', policy: 'screen-wake-lock', inFrame: true },
+    'picture-in-picture': { label: 'ピクチャー イン ピクチャー', def: 'allow', policy: 'picture-in-picture', inFrame: true },
+    gamepad: { label: 'ゲームパッド', def: 'allow', policy: 'gamepad', inFrame: true },
+    sensors: { label: '動きと向きのセンサー', def: 'allow', policy: 'accelerometer gyroscope magnetometer', inFrame: true },
+    'encrypted-media': { label: '保護されたコンテンツ', def: 'allow', policy: 'encrypted-media', inFrame: true }
+  };
+  htui.PERMS = PERMS;
   function wvCompat(C) {
     var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
@@ -7891,6 +7949,110 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       });
       Object.defineProperty(document, 'defaultView', { configurable: true, get: function () { return winProxy; } });
     } catch (e) { /* 差し替えられない */ }
+    // ---- ブラウザーの権限（8.1）: 位置情報・通知・クリップボード・カメラ／マイク／画面の共有・MIDI などは、
+    //   このページ（どこのものでもないオリジン）では使えないので、親（hBrowser）に頼む。親がサイトごとの許可を聞いて覚える
+    var rpcSeq = 0, rpcWait = {}, evs = {};
+    var call = function (op, args) { return new Promise(function (res, rej) { var id = ++rpcSeq; rpcWait[id] = { res: res, rej: rej }; send({ rpc: { id: id, op: op, args: args || {} } }); }); };
+    var perms = C.perms || {};
+    var pstate = function (k) { var v = perms[k]; return v === 'allow' ? 'granted' : v === 'block' ? 'denied' : 'prompt'; };
+    var derr = function (m, n) { try { return new DOMException(m || '許可されていません', n || 'NotAllowedError'); } catch (e) { var x = new Error(m); x.name = n || 'NotAllowedError'; return x; } };
+    window.addEventListener('message', function (e) {
+      var d = e.data; if (!d || e.source !== parent) return;
+      if (d.hbRpc != null) { var w = rpcWait[d.hbRpc]; if (!w) return; delete rpcWait[d.hbRpc]; if (d.perms) perms = d.perms; if (d.error) w.rej(derr(d.error, d.name)); else w.res(d.result); return; }
+      if (d.hbEvent) { (evs[d.hbEvent] || []).slice().forEach(function (f) { try { f(d); } catch (x) { /* ページの処理のエラー */ } }); }
+    });
+    var onEv = function (k, f) { (evs[k] = evs[k] || []).push(f); };
+    var def = function (o, k, v) { try { Object.defineProperty(o, k, { configurable: true, enumerable: true, get: function () { return v; } }); } catch (e) { /* 差し替えられない */ } };
+    // 位置情報
+    var geoWatch = {};
+    onEv('geo', function (d) { var w = geoWatch[d.wid]; if (!w) return; if (d.error) { if (w.ng) w.ng(d.error); } else if (w.ok) w.ok(d.pos); });
+    def(navigator, 'geolocation', {
+      getCurrentPosition: function (ok, ng, opt) { call('geo', { opt: opt }).then(function (p) { if (ok) ok(p); }, function (e) { if (ng) ng({ code: e.name === 'NotAllowedError' ? 1 : 2, message: e.message, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }); }); },
+      watchPosition: function (ok, ng, opt) { var wid = ++rpcSeq; geoWatch[wid] = { ok: ok, ng: ng }; call('geoWatch', { wid: wid, opt: opt }).catch(function (e) { if (ng) ng({ code: e.name === 'NotAllowedError' ? 1 : 2, message: e.message }); }); return wid; },
+      clearWatch: function (wid) { delete geoWatch[wid]; call('geoClear', { wid: wid }).catch(function () {}); }
+    });
+    // 通知（htmlOS の通知に出す）
+    var HN = function (title, o) { o = o || {}; this.title = String(title); this.body = o.body || ''; this.icon = o.icon || ''; this.tag = o.tag || ''; this.data = o.data; this.onclick = this.onshow = this.onclose = this.onerror = null; var self = this;
+      if (perms.notifications !== 'allow') { setTimeout(function () { if (self.onerror) self.onerror(new Event('error')); }); return; }
+      call('notify', { title: this.title, body: this.body }).then(function () { if (self.onshow) self.onshow(new Event('show')); }, function () { if (self.onerror) self.onerror(new Event('error')); }); };
+    HN.prototype.close = function () { if (this.onclose) this.onclose(new Event('close')); };
+    HN.prototype.addEventListener = function (t, f) { this['on' + t] = f; };
+    HN.prototype.removeEventListener = function () {};
+    Object.defineProperty(HN, 'permission', { get: function () { return perms.notifications === 'allow' ? 'granted' : perms.notifications === 'block' ? 'denied' : 'default'; } });
+    HN.requestPermission = function (cb) { return call('perm', { key: 'notifications' }).then(function (ok) { var r = ok ? 'granted' : 'denied'; if (cb) cb(r); return r; }, function () { if (cb) cb('denied'); return 'denied'; }); };
+    HN.maxActions = 0;
+    try { window.Notification = HN; } catch (e) { /* そのまま */ }
+    // クリップボード
+    var clip = {
+      writeText: function (t) { return call('clipW', { text: String(t) }); },
+      readText: function () { return call('clipR'); },
+      write: function (items) { var it = items && items[0]; if (!it || !it.getType || (it.types || []).indexOf('text/plain') < 0) return Promise.reject(derr('文字だけコピーできます', 'NotAllowedError')); return it.getType('text/plain').then(function (b) { return b.text(); }).then(function (t) { return call('clipW', { text: t }); }); },
+      read: function () { return call('clipR').then(function (t) { return [new ClipboardItem({ 'text/plain': new Blob([t], { type: 'text/plain' }) })]; }); }
+    };
+    def(navigator, 'clipboard', clip);
+    // 権限の問い合わせ
+    var PQ = { geolocation: 'geolocation', notifications: 'notifications', camera: 'camera', microphone: 'microphone', 'clipboard-read': 'clipboard-read', 'clipboard-write': 'clipboard-write', midi: 'midi', 'screen-wake-lock': 'screen-wake-lock', 'display-capture': 'display-capture', 'persistent-storage': null };
+    if (navigator.permissions) {
+      var pq = function (d) { var k = d && d.name; var st = PQ[k] ? pstate(PQ[k]) : 'granted'; if (k === 'notifications' && st === 'prompt') st = 'prompt'; return Promise.resolve({ name: k, state: st, status: st, onchange: null, addEventListener: function () {}, removeEventListener: function () {} }); };
+      try { navigator.permissions.query = pq; } catch (e) { def(navigator, 'permissions', { query: pq }); }
+    }
+    // カメラ・マイク・画面の共有: 親が取った映像と音を、WebRTC（同じパソコンの中だけ）でこのページに渡す
+    var rtcs = {};
+    var media = function (op, cons) {
+      return call(op, { constraints: cons }).then(function (r) {
+        return new Promise(function (res, rej) {
+          var pc = new RTCPeerConnection(), got = [], want = r.kinds.length, done = false;
+          rtcs[r.sid] = pc;
+          pc.ontrack = function (e) {
+            var t = e.track, i = got.length, stop = t.stop.bind(t);
+            t.stop = function () { stop(); send({ rtc: { sid: r.sid, stop: i } }); };
+            got.push(t);
+            if (got.length === want && !done) { done = true; res(new MediaStream(got)); }
+          };
+          // 候補を集め終わってから答える（同じパソコンの中なので、すぐ終わる）
+          var gathered = function () { return new Promise(function (ok) { if (pc.iceGatheringState === 'complete') return ok(); pc.addEventListener('icegatheringstatechange', function () { if (pc.iceGatheringState === 'complete') ok(); }); setTimeout(ok, 2000); }); };
+          pc.setRemoteDescription(r.offer).then(function () { return pc.createAnswer(); }).then(function (a) { return pc.setLocalDescription(a); }).then(gathered).then(function () { var l = pc.localDescription; send({ rtc: { sid: r.sid, answer: { type: l.type, sdp: l.sdp } } }); }).catch(function (e) { rej(e); });
+          setTimeout(function () { if (!done) { done = true; rej(derr('映像や音を渡せませんでした', 'AbortError')); } }, 15000);
+        });
+      });
+    };
+    if (navigator.mediaDevices) {
+      var md = navigator.mediaDevices;
+      try {
+        md.getUserMedia = function (c) { return media('gum', c || {}); };
+        md.getDisplayMedia = function (c) { return media('gdm', c || { video: true }); };
+        md.enumerateDevices = function () { return call('devices').then(function (l) { return l.map(function (x) { return { deviceId: x.deviceId, groupId: x.groupId, kind: x.kind, label: x.label, toJSON: function () { return x; } }; }); }); };
+      } catch (e) { /* 差し替えられない */ }
+    }
+    if (navigator.getUserMedia) navigator.getUserMedia = function (c, ok, ng) { media('gum', c).then(ok, ng); };
+    // MIDI
+    var midiAcc = null;
+    onEv('midi', function (d) {
+      if (!midiAcc) return;
+      var p = midiAcc.inputs.get(d.id); if (!p) return;
+      var ev = new Event('midimessage'); ev.data = new Uint8Array(d.data); ev.receivedTime = d.t;
+      if (p.onmidimessage) p.onmidimessage(ev);
+      (p._l || []).forEach(function (f) { f(ev); });
+    });
+    navigator.requestMIDIAccess = function (o) {
+      return call('midi', { sysex: !!(o && o.sysex) }).then(function (r) {
+        var mk = function (x, isIn) { var port = { id: x.id, name: x.name, manufacturer: x.manufacturer, version: x.version, type: isIn ? 'input' : 'output', state: 'connected', connection: 'open', onstatechange: null, _l: [],
+          open: function () { return Promise.resolve(port); }, close: function () { return Promise.resolve(port); },
+          addEventListener: function (t, f) { if (t === 'midimessage') port._l.push(f); }, removeEventListener: function (t, f) { port._l = port._l.filter(function (g) { return g !== f; }); } };
+          if (isIn) port.onmidimessage = null; else { port.send = function (data, ts) { send({ midiSend: { id: x.id, data: Array.prototype.slice.call(data), ts: ts } }); }; port.clear = function () {}; }
+          return port; };
+        var ins = new Map(), outs = new Map();
+        r.inputs.forEach(function (x) { ins.set(x.id, mk(x, true)); });
+        r.outputs.forEach(function (x) { outs.set(x.id, mk(x, false)); });
+        midiAcc = { inputs: ins, outputs: outs, sysexEnabled: !!(o && o.sysex), onstatechange: null, addEventListener: function () {}, removeEventListener: function () {} };
+        return midiAcc;
+      });
+    };
+    // USB・シリアル・HID・Bluetooth は、このページからは使えない（直接モードなら使える）
+    [['usb', 'requestDevice', 'usb'], ['serial', 'requestPort', 'serial'], ['hid', 'requestDevice', 'hid'], ['bluetooth', 'requestDevice', 'bluetooth']].forEach(function (x) {
+      var o = navigator[x[0]]; if (!o) return;
+      try { o[x[1]] = function () { return call('unsupported', { key: x[2] }).then(function () { throw derr(); }); }; } catch (e) { /* そのまま */ }
+    });
     // ---- fetch（親に頼む）
     var origFetch = window.fetch ? window.fetch.bind(window) : null, fseq = 0, waits = {};
     window.addEventListener('message', function (e) {
@@ -8051,14 +8213,16 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(u) || /^localhost(:\d+)?(\/\S*)?$/.test(u)) return 'https://' + u;
       return 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(u);
     };
-    const mkFrame = sandbox => {
+    const mkFrame = (sandbox, url, proxy) => {
       el.textContent = '';
-      const f = wv.frame = h('iframe', { sandbox: sandbox, title: o.label || 'ページ', referrerpolicy: 'no-referrer' });
+      capsOff();
+      const allow = url && /^https?:/i.test(url) ? allowAttr(originOf(url), proxy) : '';
+      const f = wv.frame = h('iframe', { sandbox: sandbox, title: o.label || 'ページ', referrerpolicy: 'no-referrer', allow: allow || null });
       el.append(f);
       return f;
     };
     const page = (title, lines, actions) => {
-      wv.frame = null; el.textContent = '';
+      wv.frame = null; el.textContent = ''; capsOff();
       el.append(h('div', { class: 'hb-page' }, h('h1', null, title), (lines || []).map(l => h('p', null, l)), h('div', { class: 'hb-marks' }, actions || [])));
     };
     // サイトごとの localStorage と cookie（プロキシモードのページ用）
@@ -8080,16 +8244,204 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       } catch (e) { OS.klog && OS.klog('hBrowser: サイトのデータを保存できません: ' + e.message, 4); }
     };
     const saveSD = og => { if (!sdPath) return; dirty.add(og); clearTimeout(sdTimer); sdTimer = setTimeout(flushSD, 400); };
+    // ---- サーバーの cookie（Set-Cookie）（8.0.2）。cookie を運べるプロキシ（OS.net の説明）が返したものを覚えて、次の請求で送る。
+    //   サイトのデータのファイルの "__jar" に [{ name, value, domain, host（ホストだけ）, path, exp（ミリ秒。0 はセッション）, http（HttpOnly）, secure }]
+    let jarMem = [];
+    const jarRead = () => { if (!sdPath) return jarMem; const j = readSD().__jar; return Array.isArray(j) ? j : []; };
+    const jarWrite = list => {
+      const now = Date.now(); list = list.filter(c => !c.exp || c.exp > now);
+      if (!sdPath) { jarMem = list; return; }
+      try { const f = fsx(), all = readSD(); all.__jar = list; f.mkdir(OS.path.dir(sdPath), { parents: true }); f.write(sdPath, JSON.stringify(all)); try { f.chmod(sdPath, 0o600); } catch (e) { /* そのまま */ } }
+      catch (e) { OS.klog && OS.klog('hBrowser: cookie を保存できません: ' + e.message, 4); }
+    };
+    const domMatch = (host, c) => c.host ? host === c.domain : host === c.domain || host.endsWith('.' + c.domain);
+    const pathMatch = (p, cp) => !cp || cp === '/' || p === cp || p.startsWith(cp.endsWith('/') ? cp : cp + '/');
+    const jarFor = (url, http) => { let u; try { u = new URL(url); } catch (e) { return []; } const now = Date.now(); return jarRead().filter(c => (!c.exp || c.exp > now) && domMatch(u.hostname, c) && pathMatch(u.pathname || '/', c.path) && (!c.secure || u.protocol === 'https:') && (http || !c.http)); };
+    const parseSetCookie = (str, url) => {
+      const u = new URL(url), parts = String(str).split(';'), nv = parts.shift(), i = nv.indexOf('=');
+      if (i <= 0) return null;
+      const c = { name: nv.slice(0, i).trim(), value: nv.slice(i + 1).trim(), domain: u.hostname, host: true, path: (u.pathname.replace(/\/[^/]*$/, '') || '/'), exp: 0, http: false, secure: false };
+      const hasMax = parts.some(a => /^\s*max-age\s*=/i.test(a));
+      for (const a of parts) {
+        const j = a.indexOf('='), k = (j < 0 ? a : a.slice(0, j)).trim().toLowerCase(), v = j < 0 ? '' : a.slice(j + 1).trim();
+        if (k === 'domain' && v) { const d = v.replace(/^\./, '').toLowerCase(); if (u.hostname === d || u.hostname.endsWith('.' + d)) { c.domain = d; c.host = false; } else return null; }
+        else if (k === 'path' && v.charAt(0) === '/') c.path = v;
+        else if (k === 'max-age') { const n = parseInt(v, 10); if (!isNaN(n)) c.exp = n <= 0 ? 1 : Date.now() + n * 1000; }
+        else if (k === 'expires' && !hasMax) { const t = Date.parse(v); if (!isNaN(t)) c.exp = Math.max(1, t); }
+        else if (k === 'httponly') c.http = true;
+        else if (k === 'secure') c.secure = true;
+      }
+      return c;
+    };
+    const cookieJar = {
+      // 送る cookie: そのサイト（オリジン）でページが書いたもの + サーバーのもの（サーバーのほうを優先）
+      header(url) {
+        const og = originOf(url), m = Object.assign({}, (stores[og] && stores[og].cookies) || (sdPath && (readSD()[og] || {}).cookies) || {});
+        jarFor(url, true).sort((a, b) => (a.path || '').length - (b.path || '').length).forEach(c => { m[c.name] = c.value; });
+        return Object.keys(m).map(k => k + '=' + m[k]).join('; ');
+      },
+      take(list, url) {
+        let jar = jarRead().slice(); const now = Date.now();
+        list.forEach(s => {
+          let c; try { c = parseSetCookie(s, url); } catch (e) { c = null; }
+          if (!c) return;
+          jar = jar.filter(x => !(x.name === c.name && x.domain === c.domain && x.path === c.path && !!x.host === !!c.host));
+          if (!c.exp || c.exp > now) jar.push(c);
+        });
+        jarWrite(jar);
+      }
+    };
+    wv.cookieJar = cookieJar;
+    // ---- ブラウザーの権限（8.1）。サイトのデータのファイルの "__perms" に { オリジン: { 権限: 'allow' | 'block' } }。書いていなければ PERMS の既定（allow か ask）
+    const permRead = () => { if (!sdPath) return permMem; const p = readSD().__perms; return p && typeof p === 'object' ? p : {}; };
+    let permMem = {};
+    const permWrite = all => {
+      if (!sdPath) { permMem = all; return; }
+      try { const f = fsx(), d = readSD(); d.__perms = all; f.mkdir(OS.path.dir(sdPath), { parents: true }); f.write(sdPath, JSON.stringify(d)); try { f.chmod(sdPath, 0o600); } catch (e) { /* そのまま */ } }
+      catch (e) { OS.klog && OS.klog('hBrowser: 権限を保存できません: ' + e.message, 4); }
+    };
+    const once = {}; // 「今回だけ許可」（このページを表示しているあいだ）
+    wv.perms = {
+      list: PERMS,
+      get(og, k) { const v = (permRead()[og] || {})[k]; return v === 'allow' || v === 'block' ? v : PERMS[k] ? PERMS[k].def : 'ask'; },
+      all(og) { const o = {}; Object.keys(PERMS).forEach(k => { o[k] = wv.perms.get(og, k); }); return o; },
+      set(og, k, v) { const all = permRead(); const m = all[og] = Object.assign({}, all[og]); if (v === 'allow' || v === 'block') m[k] = v; else delete m[k]; if (!Object.keys(m).length) delete all[og]; permWrite(all); },
+      clear(og) { const all = permRead(); if (og) delete all[og]; permWrite(og ? all : {}); },
+      origins() { return Object.keys(permRead()); }
+    };
+    // 権限が要るとき: 許可 → true。ブロック → false。確認する → hBrowser に聞いてもらう（o.onpermission。なければブロック）
+    const asking = {};
+    const need = async (og, k) => {
+      const st = wv.perms.get(og, k);
+      if (st === 'allow' || once[og + ' ' + k]) return true;
+      if (st === 'block' || !o.onpermission) return false;
+      const key = og + ' ' + k;
+      if (!asking[key]) asking[key] = Promise.resolve(o.onpermission({ origin: og, key: k, label: PERMS[k] ? PERMS[k].label : k })).then(a => {
+        if (a === 'allow' || a === 'block') wv.perms.set(og, k, a);
+        if (a === 'once') once[key] = true;
+        return a === 'allow' || a === 'once';
+      }, () => false).finally(() => { delete asking[key]; });
+      return asking[key];
+    };
+    // 直接モードの iframe の allow（ブロックしていない権限をサイトに任せる。確かめるのはブラウザー自身）
+    const allowAttr = (og, proxy) => {
+      const st = wv.perms.all(og);
+      return Object.keys(PERMS).filter(k => PERMS[k].policy && st[k] !== 'block' && (!proxy || PERMS[k].inFrame)).map(k => PERMS[k].policy.split(' ').map(p => p + ' *').join('; ')).join('; ');
+    };
+    // ページを替えたら、カメラ・位置情報・MIDI などを止める
+    const caps = { rtc: {}, geo: {}, midi: null };
+    const capsOff = () => {
+      Object.keys(caps.rtc).forEach(id => { const r = caps.rtc[id]; try { r.stream.getTracks().forEach(t => t.stop()); r.pc.close(); } catch (e) { /* もう止まっている */ } });
+      caps.rtc = {};
+      Object.keys(caps.geo).forEach(w => { try { navigator.geolocation.clearWatch(caps.geo[w]); } catch (e) { /* そのまま */ } });
+      caps.geo = {};
+      if (caps.midi) { try { caps.midi.inputs.forEach(i => { i.onmidimessage = null; }); } catch (e) { /* そのまま */ } caps.midi = null; }
+      Object.keys(once).forEach(k => delete once[k]);
+    };
+    const plainPos = p => ({ coords: { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy, altitude: p.coords.altitude, altitudeAccuracy: p.coords.altitudeAccuracy, heading: p.coords.heading, speed: p.coords.speed }, timestamp: p.timestamp });
+    let rtcSeq = 0;
+    const startRtc = async stream => {
+      const sid = ++rtcSeq, pc = new RTCPeerConnection(), tracks = stream.getTracks();
+      tracks.forEach(t => {
+        const snd = pc.addTrack(t, stream);
+        if (t.kind === 'video') { try { const pr = snd.getParameters(); if (pr.encodings && pr.encodings[0]) { pr.encodings[0].maxBitrate = 8000000; snd.setParameters(pr).catch(() => {}); } } catch (e) { /* そのまま */ } }
+      });
+      caps.rtc[sid] = { pc: pc, stream: stream, tracks: tracks, stopped: 0 };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await new Promise(ok => { if (pc.iceGatheringState === 'complete') return ok(); pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') ok(); }); setTimeout(ok, 2000); });
+      return { sid: sid, offer: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }, kinds: tracks.map(t => t.kind) };
+    };
+    const rpc = async (r, src) => {
+      const og = originOf(wv.vurl || wv.url), host = og.replace(/^https?:\/\//, '');
+      const reply = m => { try { src.postMessage(Object.assign({ hbRpc: r.id, perms: wv.perms.all(og) }, m), '*'); } catch (e) { /* ページが閉じた */ } };
+      const no = k => reply({ error: (PERMS[k] ? PERMS[k].label : k) + 'の使用は許可されていません', name: 'NotAllowedError' });
+      const a = r.args || {};
+      try {
+        switch (r.op) {
+          case 'perm': return reply({ result: await need(og, a.key) });
+          case 'geo':
+            if (!(await need(og, 'geolocation'))) return no('geolocation');
+            return reply({ result: plainPos(await new Promise((ok, ng) => navigator.geolocation.getCurrentPosition(ok, ng, a.opt || {}))) });
+          case 'geoWatch':
+            if (!(await need(og, 'geolocation'))) return no('geolocation');
+            caps.geo[a.wid] = navigator.geolocation.watchPosition(p => { try { src.postMessage({ hbEvent: 'geo', wid: a.wid, pos: plainPos(p) }, '*'); } catch (e) { /* 閉じた */ } }, e => { try { src.postMessage({ hbEvent: 'geo', wid: a.wid, error: { code: e.code, message: e.message } }, '*'); } catch (x) { /* 閉じた */ } }, a.opt || {});
+            return reply({ result: a.wid });
+          case 'geoClear': if (caps.geo[a.wid] != null) { navigator.geolocation.clearWatch(caps.geo[a.wid]); delete caps.geo[a.wid]; } return reply({ result: true });
+          case 'notify':
+            if (wv.perms.get(og, 'notifications') !== 'allow' && !once[og + ' notifications']) return no('notifications');
+            OS.notify({ app: 'hBrowser', icon: 'globe', title: String(a.title || host).slice(0, 120), body: (String(a.body || '').slice(0, 300) + '（' + host + '）').trim() });
+            return reply({ result: true });
+          case 'clipW':
+            if (!(await need(og, 'clipboard-write'))) return no('clipboard-write');
+            try { await navigator.clipboard.writeText(String(a.text)); }
+            catch (e) { const t = h('textarea', { style: 'position:fixed;left:-9999px' }); t.value = String(a.text); document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove(); if (!ok) throw e; }
+            return reply({ result: undefined });
+          case 'clipR':
+            if (!(await need(og, 'clipboard-read'))) return no('clipboard-read');
+            return reply({ result: await navigator.clipboard.readText() });
+          case 'gum': case 'gdm': {
+            const c = a.constraints || {};
+            if (r.op === 'gdm') { if (!(await need(og, 'display-capture'))) return no('display-capture'); }
+            else {
+              if (!c.video && !c.audio) throw new TypeError('video か audio を指定してください');
+              if (c.video && !(await need(og, 'camera'))) return no('camera');
+              if (c.audio && !(await need(og, 'microphone'))) return no('microphone');
+            }
+            const stream = r.op === 'gdm' ? await navigator.mediaDevices.getDisplayMedia(c) : await navigator.mediaDevices.getUserMedia(c);
+            return reply({ result: await startRtc(stream) });
+          }
+          case 'devices': return reply({ result: (await navigator.mediaDevices.enumerateDevices()).map(d => ({ deviceId: d.deviceId, groupId: d.groupId, kind: d.kind, label: d.label })) });
+          case 'midi': {
+            if (!navigator.requestMIDIAccess) throw new Error('このブラウザーは MIDI に対応していません');
+            if (!(await need(og, 'midi'))) return no('midi');
+            const acc = caps.midi = await navigator.requestMIDIAccess({ sysex: !!a.sysex });
+            const port = p => ({ id: p.id, name: p.name, manufacturer: p.manufacturer, version: p.version });
+            acc.inputs.forEach(i => { i.onmidimessage = e => { try { src.postMessage({ hbEvent: 'midi', id: i.id, data: Array.from(e.data), t: e.timeStamp }, '*'); } catch (x) { /* 閉じた */ } }; });
+            return reply({ result: { inputs: Array.from(acc.inputs.values()).map(port), outputs: Array.from(acc.outputs.values()).map(port) } });
+          }
+          case 'unsupported':
+            await need(og, a.key);
+            OS.ui.toast((PERMS[a.key] ? PERMS[a.key].label : a.key) + 'は、プロキシモードでは使えません。直接モード（プロキシをオフ）で開いてください');
+            return reply({ error: 'プロキシモードでは使えません', name: 'NotSupportedError' });
+        }
+        reply({ error: 'できない操作です', name: 'NotSupportedError' });
+      } catch (e) { reply({ error: e.message || String(e), name: e.name || 'Error' }); }
+    };
     // 保存してあるサイトの一覧と消去（hBrowser の「サイトのデータ」から使う）
+    const hostIn = (og, c) => { try { return domMatch(new URL(og).hostname, c); } catch (e) { return false; } };
     wv.siteData = {
-      list: () => { flushSD(); const all = sdPath ? readSD() : stores; return Object.keys(all).filter(og => og && og !== 'null').map(og => ({ origin: og, local: Object.keys(all[og].local || {}).length, cookies: Object.keys(all[og].cookies || {}).length })); },
-      clear: og => { const all = sdPath ? readSD() : {}; (og ? [og] : Object.keys(Object.assign({}, all, stores))).forEach(k => { stores[k] = { local: {}, cookies: {} }; dirty.add(k); }); flushSD(); }
+      list: () => {
+        flushSD();
+        const all = sdPath ? readSD() : stores, jar = jarRead(), out = {};
+        Object.keys(all).filter(og => og && og !== 'null' && og.indexOf('__') !== 0).forEach(og => { out[og] = { origin: og, local: Object.keys(all[og].local || {}).length, cookies: Object.keys(all[og].cookies || {}).length, server: 0 }; });
+        jar.forEach(c => {
+          const og = Object.keys(out).find(k => hostIn(k, c)) || 'https://' + c.domain;
+          (out[og] = out[og] || { origin: og, local: 0, cookies: 0, server: 0 }).server++;
+        });
+        // 権限だけを変えたサイトも並べる（8.1）
+        Object.keys(permRead()).forEach(og => { if (!out[og]) out[og] = { origin: og, local: 0, cookies: 0, server: 0 }; out[og].perms = Object.keys(permRead()[og] || {}).length; });
+        return Object.values(out);
+      },
+      // 中身（「サイトのデータ」の「見る」）
+      detail: og => {
+        const all = sdPath ? readSD() : stores, st = all[og] || {};
+        return { local: st.local || {}, cookies: st.cookies || {}, server: jarRead().filter(c => hostIn(og, c) || 'https://' + c.domain === og) };
+      },
+      clear: og => {
+        const all = sdPath ? readSD() : {};
+        (og ? [og] : Object.keys(Object.assign({}, all, stores)).filter(k => k.indexOf('__') !== 0)).forEach(k => { stores[k] = { local: {}, cookies: {} }; dirty.add(k); });
+        flushSD();
+        jarWrite(og ? jarRead().filter(c => !(hostIn(og, c) || 'https://' + c.domain === og)) : []);
+      }
     };
     const inject = (doc, base) => {
       const og = base ? originOf(base) : '';
       if (sdPath && !dirty.has(og)) { const saved = readSD()[og]; if (saved) stores[og] = { local: saved.local || {}, cookies: saved.cookies || {} }; } // ほかのウインドウで変わっていたら、その内容で
       const st = stores[og] || (stores[og] = { local: {}, cookies: {} });
-      const C = { url: base || '', local: st.local, cookies: st.cookies };
+      // document.cookie に見せるもの: ページが書いたもの + サーバーの cookie（HttpOnly でないもの。サーバーのほうを優先）
+      const ck = Object.assign({}, st.cookies); if (base) jarFor(base, false).forEach(c => { ck[c.name] = c.value; });
+      const C = { url: base || '', local: st.local, cookies: ck, perms: base && /^https?:/i.test(base) ? wv.perms.all(og) : {} };
       const js = s => '<scr' + 'ipt>' + s.replace(/<\//g, '<\\/') + '</scr' + 'ipt>';
       let pre = '';
       doc = String(doc).replace(/<(script|link)\b[^>]*>/gi, tag => tag.replace(/\s(integrity|crossorigin)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, ''));
@@ -8106,7 +8458,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     };
     // 中身を直接見せる（アプリが作った要素）。HTML の文字列は html() で
     wv.show = function (...nodes) { seq++; wv.frame = null; el.textContent = ''; el.append(...nodes); };
-    wv.html = function (doc, base) { seq++; wv.lastHtml = String(doc); mkFrame('allow-scripts allow-forms').srcdoc = inject(doc, base); setTitle(''); };
+    wv.html = function (doc, base) { seq++; wv.lastHtml = String(doc); mkFrame('allow-scripts allow-forms', base, true).srcdoc = inject(doc, base); setTitle(''); };
     wv.post = function (data) { if (wv.frame && wv.frame.contentWindow) wv.frame.contentWindow.postMessage(data, '*'); };
     wv.load = async function (u, post) {
       u = wv.resolve(u);
@@ -8133,7 +8485,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       }
       if (/^(data|blob):/i.test(u)) { mkFrame('allow-scripts').src = u; emit('load', u); return; }
       if (!wv.proxy) { // DuckDuckGo も直接（7.4。埋め込みを拒否されたら、アプリがプロキシを案内する）
-        mkFrame('allow-scripts allow-same-origin allow-forms allow-popups').src = u;
+        mkFrame('allow-scripts allow-same-origin allow-forms allow-popups', u, false).src = u;
         setTitle(u.replace(/^https?:\/\//, ''));
         status('直接モードで表示中。真っ白のままなら、サイトが埋め込みを拒否しています。プロキシをオンにしてください。');
         emit('load', u);
@@ -8142,7 +8494,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       page('読み込み中…', [u]);
       status('プロキシ経由で取得しています…');
       try {
-        const r = post != null ? await OS.net.send(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: post }) : await OS.net.get(u, { direct: false });
+        const r = post != null ? await OS.net.send(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: post, jar: cookieJar }) : await OS.net.get(u, { direct: false, jar: cookieJar });
         const type = (r.headers.get('content-type') || '').toLowerCase();
         const buf = await r.arrayBuffer();
         if (my !== seq || wv.destroyed) return;
@@ -8154,11 +8506,11 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           const m = new TextDecoder('latin1').decode(buf.slice(0, 4096)).match(/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i);
           if (m) cs = m[1];
           let text; try { text = new TextDecoder(cs || 'utf-8').decode(buf); } catch (e) { text = new TextDecoder().decode(buf); }
-          if (/html|xml/.test(type) || /^\s*<(!doctype|html|head|body)/i.test(text)) { mkFrame('allow-scripts allow-forms').srcdoc = inject(text, u); }
+          if (/html|xml/.test(type) || /^\s*<(!doctype|html|head|body)/i.test(text)) { mkFrame('allow-scripts allow-forms', u, true).srcdoc = inject(text, u); }
           else wv.show(h('pre', { class: 'hb-pre' }, text));
           wv.lastHtml = text;
         }
-        status('プロキシモードで表示中（' + Math.max(1, Math.round(buf.byteLength / 1024)) + ' KB）。スクリプトの通信もプロキシ経由で取ります。ログインが必要なページや、URL で画面を切り替えるサイトは正しく動かないことがあります。');
+        status('プロキシモードで表示中（' + Math.max(1, Math.round(buf.byteLength / 1024)) + ' KB）。スクリプトの通信もプロキシ経由で取ります。' + (OS.net.cookieProxies().length ? 'サイトの cookie（ログインなど）も、cookie を運べるプロキシで送り、保存します。' : 'サイトの cookie を運べるプロキシがないので、ログインが必要なページは正しく動かないことがあります。'));
         emit('load', u);
       } catch (e) {
         if (my !== seq || wv.destroyed) return;
@@ -8183,6 +8535,9 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       const d = e.data;
       if (d.hbrowser !== 1) { emit('message', d); return; }
       if (d.fetch && typeof d.fetch === 'object') { proxyFetch(d.fetch, e.source); return; }
+      if (d.rpc && typeof d.rpc === 'object') { rpc(d.rpc, e.source); return; }
+      if (d.rtc && typeof d.rtc === 'object') { const r = caps.rtc[d.rtc.sid]; if (!r) return; if (d.rtc.answer) r.pc.setRemoteDescription(d.rtc.answer).catch(() => {}); if (typeof d.rtc.stop === 'number' && r.tracks[d.rtc.stop]) { r.tracks[d.rtc.stop].stop(); if (++r.stopped >= r.tracks.length) { r.pc.close(); delete caps.rtc[d.rtc.sid]; } } return; }
+      if (d.midiSend && caps.midi) { const out = caps.midi.outputs.get(d.midiSend.id); if (out && Array.isArray(d.midiSend.data)) { try { out.send(d.midiSend.data, d.midiSend.ts); } catch (x) { /* 送れない */ } } return; }
       if (d.store === 'local' || d.store === 'cookie') { const og = originOf(wv.vurl || wv.url), st = stores[og] || (stores[og] = { local: {}, cookies: {} }); if (d.data && typeof d.data === 'object') { st[d.store === 'local' ? 'local' : 'cookies'] = d.data; saveSD(og); } return; }
       if (typeof d.vurl === 'string') { wv.vurl = d.vurl; return; }
       if (typeof d.title === 'string') { setTitle(d.title); return; }
@@ -8194,7 +8549,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       if (typeof d.post === 'string' && /^https?:/i.test(u)) { wv.history.splice(wv.index + 1); wv.history.push(u); wv.index = wv.history.length - 1; emit('navigate-post', u); wv.load(u, d.post); return; }
       if (o.onnavigate) emit('navigate', u); else wv.go(u);
     };
-    // ページのスクリプトの通信（fetch / XHR）を代わりに行う。http(s) だけ。cookie は送らない
+    // ページのスクリプトの通信（fetch / XHR）を代わりに行う。http(s) だけ
     const PROXY_FETCH_MAX = 16;
     let fetching = 0;
     const proxyFetch = async (f, src) => {
@@ -8205,7 +8560,8 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       try {
         const m = String(f.method || 'GET').toUpperCase(), hd = {};
         Object.keys(f.headers || {}).forEach(k => { if (/^(content-type|accept|accept-language)$/i.test(k)) hd[k] = String(f.headers[k]); });
-        const r = m === 'GET' || m === 'HEAD' ? await OS.net.get(f.url, { any: true, timeout: 20000 }) : await OS.net.send(f.url, { method: m, headers: hd, body: f.body });
+        // cookie は、cookie を運べるプロキシがあるときだけ送る（そのサイトの cookie だけ。8.0.2）
+        const r = m === 'GET' || m === 'HEAD' ? await OS.net.get(f.url, { any: true, timeout: 20000, jar: cookieJar }) : await OS.net.send(f.url, { method: m, headers: hd, body: f.body, jar: cookieJar });
         const out = {}; r.headers.forEach((v, k) => { if (!/^(set-cookie|content-encoding|content-length|transfer-encoding)$/i.test(k)) out[k] = v; });
         const body = m === 'HEAD' ? null : await r.arrayBuffer();
         reply({ hbrowserFetch: f.id, status: r.status, statusText: r.statusText || '', headers: out, body: body });
@@ -8213,7 +8569,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
       finally { fetching--; }
     };
     window.addEventListener('message', onMsg);
-    wv.destroy = () => { flushSD(); wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
+    wv.destroy = () => { flushSD(); capsOff(); wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
     // ウインドウに入れたら、そのウインドウが閉じるときに一緒に片づける
     wv.attach = function (win, parentEl) {
       (parentEl || win.body).append(el);
@@ -13208,6 +13564,9 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   //   CORS プロキシは外部の無料サービスなので、よく止まる。上から順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使う（ほかは取りやめる）。
   //   うまくいったプロキシは覚えておき、次からは最初に試す。
   //   書き方: {url} がエンコードした URL に置き換わる。後ろに「 json:キー」を付けると、JSON で返すプロキシの そのキー を中身として使う
+  //   後ろに「 cookie」を付けたプロキシ（または返事に X-Relay-Features: cookie を付けるプロキシ）は、サイトの cookie を運べるものとして扱う（8.0.2）:
+  //     送るとき: 請求のヘッダー X-Relay-Cookie に「名前=値; …」→ プロキシがサイトへの Cookie にする
+  //     受け取るとき: プロキシが、サイトの Set-Cookie（リダイレクトの途中のものも）を JSON の配列にして X-Relay-Set-Cookie で返す。最後の URL は X-Relay-Final-Url
   const OLD_PROXIES = [['https://corsproxy.io/?url={url}', 'https://api.allorigins.win/raw?url={url}', 'https://api.codetabs.com/v1/proxy?quest={url}']]; // 5.1.1 までの既定
   // 試す順番は起動時に決める（proxyrank.service が各プロキシで example.com を取ってみて、届いたものを速い順に。届かなかったものは最後）
   let ranked = null;
@@ -13219,20 +13578,41 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     return l;
   };
   const hostOf = u => { try { return new URL(u).host; } catch (e) { return u; } };
+  // プロキシの書き方を分ける: { url（テンプレート）, json（キー）, cookie（cookie を運べる） }
+  const caps = new Set(); // 返事で「cookie を運べる」と分かったプロキシ
+  const tplOf = t => { const m = String(t || ''); return { url: m.replace(/\s+(json:[\w.]+|cookie)(?=\s|$)/g, '').trim(), json: (m.match(/\s+json:([\w.]+)/) || [])[1], cookie: /\s+cookie(\s|$)/.test(m) || caps.has(m) }; };
+  const fill = (t, url) => tplOf(t).url.replace('{rawurl}', url).replace('{url}', encodeURIComponent(url));
+  // cookie を運ぶ: jar = { header(url) → 'a=1; b=2', take([Set-Cookie...], url) }
+  const relayCookies = (tpl, r, jar, url) => {
+    const f = (r.headers.get('x-relay-features') || '').toLowerCase();
+    if (/\bcookie\b/.test(f)) caps.add(tpl);
+    if (!jar) return;
+    const sc = r.headers.get('x-relay-set-cookie');
+    if (!sc) return;
+    let list; try { list = JSON.parse(sc); } catch (e) { list = sc.split(/\n/); }
+    if (!Array.isArray(list)) list = [String(list)];
+    try { jar.take(list.filter(x => typeof x === 'string' && x), r.headers.get('x-relay-final-url') || url); } catch (e) { /* 覚えられなくても続ける */ }
+  };
   const PROXY_ERR = [401, 403, 407, 408, 429, 451, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530];
   OS.net = {
     defaults: DEFAULT_PROXIES,
     list: proxyList,
-    proxied(url) { return proxyList().map(t => t.split(/\s+json:/)[0].trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url))); },
-    // 1 つの URL を取りに行く。tpl はプロキシの書き方（直接なら null）
-    async _one(url, tpl, signal, timeout, any) {
-      const jsonKey = tpl && (tpl.match(/\s+json:([\w.]+)\s*$/) || [])[1];
-      const u = tpl ? tpl.split(/\s+json:/)[0].trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url)) : url;
+    proxied(url) { return proxyList().map(t => fill(t, url)); },
+    tplOf: tplOf,
+    // cookie を運べるプロキシがあるか
+    cookieProxies() { return proxyList().filter(t => tplOf(t).cookie); },
+    // 1 つの URL を取りに行く。tpl はプロキシの書き方（直接なら null）。jar: cookie を運ぶとき（上の説明）
+    async _one(url, tpl, signal, timeout, any, jar) {
+      const T = tplOf(tpl), jsonKey = tpl && T.json;
+      const u = tpl ? fill(tpl, url) : url;
+      const hd = {};
+      if (tpl && jar && T.cookie) { const c = jar.header(url); if (c) hd['X-Relay-Cookie'] = c; }
       const ac = new AbortController(), stop = () => ac.abort();
       if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', stop, { once: true }); }
       const tm = setTimeout(() => { ac.timedOut = true; ac.abort(); }, timeout);
       try {
-        const r = await fetch(u, { signal: ac.signal, credentials: 'omit' });
+        const r = await fetch(u, { signal: ac.signal, credentials: 'omit', headers: hd });
+        if (tpl) relayCookies(tpl, r, jar, url);
         // any: サイトの 404 なども返す（ページのスクリプト用）。ただしプロキシ自身のエラーらしいものは次を試す
         if (!r.ok && !(any && !jsonKey && (!tpl || !PROXY_ERR.includes(r.status)))) throw new Error('HTTP ' + r.status);
         if (!jsonKey) { await r.clone().arrayBuffer(); return r; } // 中身まで届くのを確かめる
@@ -13245,15 +13625,18 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     },
     async get(url, opt) {
       opt = opt || {};
-      const tpls = order();
-      const tries = (opt.direct === false ? [] : [null]).concat(tpls);
+      let tpls = order();
+      // cookie を運ぶときは、運べるプロキシを先に（直接だと cookie を送れないので、その後）
+      const ck = opt.jar ? tpls.filter(t => tplOf(t).cookie) : [];
+      if (ck.length) tpls = tpls.filter(t => !ck.includes(t));
+      const tries = ck.concat(opt.direct === false ? [] : [null]).concat(tpls);
       const all = new AbortController(), errs = [], timeout = opt.timeout || 20000, gap = opt.gap == null ? 2000 : opt.gap;
       return new Promise((res, rej) => {
         let left = tries.length, done = false, idx = 0, timer = 0;
         const next = () => {
           if (done || idx >= tries.length) return;
-          const tpl = tries[idx++], name = tpl ? hostOf(tpl.split(/\s+json:/)[0].replace(/\{(raw)?url\}/, '')) : '直接';
-          OS.net._one(url, tpl, all.signal, timeout, opt.any).then(r => {
+          const tpl = tries[idx++], name = tpl ? hostOf(tplOf(tpl).url.replace(/\{(raw)?url\}/, '')) : '直接';
+          OS.net._one(url, tpl, all.signal, timeout, opt.any, opt.jar).then(r => {
             if (done) return; done = true; clearTimeout(timer); all.abort();
             res(r);
           }, e => {
@@ -13271,17 +13654,22 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     // POST など。直接 → プロキシ（JSON で返すものは除く）の順に試す
     async send(url, opt) {
       opt = opt || {};
-      const tpls = [null].concat(order().filter(t => !/\sjson:/.test(t)));
+      let tpls = order().filter(t => !tplOf(t).json);
+      const ck = opt.jar ? tpls.filter(t => tplOf(t).cookie) : [];
+      tpls = ck.concat([null], tpls.filter(t => !ck.includes(t)));
       const errs = [];
       for (const tpl of tpls) {
-        const u = tpl ? tpl.trim().replace('{rawurl}', url).replace('{url}', encodeURIComponent(url)) : url;
+        const u = tpl ? fill(tpl, url) : url;
         const ac = new AbortController(), tm = setTimeout(() => ac.abort(), opt.timeout || 20000);
         try {
-          const r = await fetch(u, { method: opt.method || 'POST', headers: opt.headers || {}, body: opt.body == null ? undefined : opt.body, signal: ac.signal, credentials: 'omit' });
+          const hd = Object.assign({}, opt.headers || {});
+          if (tpl && opt.jar && tplOf(tpl).cookie) { const c = opt.jar.header(url); if (c) hd['X-Relay-Cookie'] = c; }
+          const r = await fetch(u, { method: opt.method || 'POST', headers: hd, body: opt.body == null ? undefined : opt.body, signal: ac.signal, credentials: 'omit' });
           if (tpl && PROXY_ERR.includes(r.status)) throw new Error('HTTP ' + r.status);
+          if (tpl) relayCookies(tpl, r, opt.jar, url);
           await r.clone().arrayBuffer();
           return r;
-        } catch (e) { errs.push((tpl ? hostOf(tpl.replace(/\{(raw)?url\}.*$/, '')) : '直接') + ': ' + (e.name === 'AbortError' ? 'タイムアウト' : e.message)); }
+        } catch (e) { errs.push((tpl ? hostOf(tplOf(tpl).url.replace(/\{(raw)?url\}.*$/, '')) : '直接') + ': ' + (e.name === 'AbortError' ? 'タイムアウト' : e.message)); }
         finally { clearTimeout(tm); }
       }
       throw new Error('送信できませんでした（' + errs.join(' / ') + '）');
@@ -19057,6 +19445,17 @@ div.hk-al-main{cursor:default}
 .hx-row2>*{flex:1;min-width:0}
 .hx-perm{display:flex;gap:6px;align-items:center;font-size:13px}
 .hx-agree{display:block;margin-top:8px;font-size:13px}
+.hb-sd-h{margin:10px 0 4px;font-size:13px}
+.hb-sd-tbl td{vertical-align:top;font-size:12.5px;word-break:break-all}
+.hb-sd-tbl td:first-child{width:30%}
+.hb-sd-tbl small{color:var(--ink-2)}
+.hb-perm-ask{display:flex;gap:12px;align-items:center}
+.hb-perm-ask .ico{flex:none;color:#1a5fb4}
+.hb-perm-ask p{margin:0;line-height:1.6}
+.hb-perms{display:flex;flex-direction:column;gap:4px;max-height:340px;overflow:auto;margin-top:6px}
+.hb-perm-row{display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid var(--line)}
+.hb-perm-row label{flex:1;font-size:13.5px}
+.hb-perm-row small{color:var(--ink-2);margin-left:4px}
 </script>
 <script>
 /* ============================================================
@@ -19068,7 +19467,7 @@ div.hk-al-main{cursor:default}
 (function () {
   'use strict';
   // コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）、描画エンジン HTUi SDK は惑星の名前（2 = Jupiter、3.0 = Venus）
-  var MEDIA_VERSION = '8.0.1', MEDIA_BUILD = '75', MEDIA_CODENAME = 'Rigel';
+  var MEDIA_VERSION = '8.1.0', MEDIA_BUILD = '77', MEDIA_CODENAME = 'Rigel';
   var BOOT = window.BOOT = {};
   var P = 'htmlos:';
 

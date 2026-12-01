@@ -35,7 +35,12 @@
       const status = h('span', { class: 'grow' });
       const wv = OS.htui.WebView({
         proxy: cfg.proxy, label: 'ページ',
-        siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）
+        siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）。権限も（8.1）
+        // サイトが権限（カメラ・位置情報など）を初めて使うとき、許可するか聞く（8.1）。'allow'（覚える）/ 'once'（今回だけ）/ 'block'（覚える）
+        onpermission: q => ui.modal({ parent: win, title: '権限のリクエスト', width: 440, body: [
+          h('div', { class: 'hb-perm-ask' }, OS.icon('shield', 28), h('p', null, h('b', null, q.origin.replace(/^https?:\/\//, '')), ' が「', h('b', null, q.label), '」を使おうとしています。')),
+          h('p', { class: 'modal-msg' }, '選んだことは覚えておき、☆ メニューの「このサイトの権限」で変えられます。')],
+          buttons: [{ label: 'ブロック', value: 'block', cancel: true }, { label: '今回だけ許可', value: 'once' }, { label: '許可', primary: true, value: 'allow' }] }).then(v => v || 'block'),
         onstatus: t => { status.textContent = t; },
         onnavigate: u => go(u),
         ondownload: u => download(u),
@@ -58,6 +63,7 @@
           h('button', { class: 'tbtn', type: 'button', title: 'ブックマーク', 'aria-label': 'ブックマーク', onclick: e => OS.htui.menu(e.currentTarget, [
             { label: 'このページをブックマーク', icon: 'star', act: addMark },
             { label: 'hBrowser のホーム（ブックマーク一覧）', icon: 'home', act: () => go('about:hbrowser') },
+            { label: 'このサイトの権限', icon: 'shield', disabled: !/^https?:/i.test(cur), act: () => permDialog(new URL(wv.vurl || cur).origin) },
             { label: 'サイトのデータ（cookie など）', icon: 'trash', act: siteDataDialog }
           ].concat(cfg.marks.length ? [{ sep: true }] : [], cfg.marks.slice(0, 15).map(m => ({ label: m.title, icon: 'globe', act: () => go(m.url) }))), true) }, OS.icon('star', 16)),
           h('button', { class: 'tbtn', type: 'button', title: 'ダウンロード', 'aria-label': 'ダウンロード', onclick: e => OS.htui.menu(e.currentTarget, [
@@ -187,13 +193,42 @@
           const l = wv.siteData.list();
           if (!l.length) { box.append(h('p', { class: 'modal-msg' }, '保存してあるサイトのデータはありません。')); return; }
           l.sort((a, b) => a.origin.localeCompare(b.origin)).forEach(s => box.append(h('div', { class: 'hb-sd-row' },
-            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + s.cookies + ' 個・localStorage ' + s.local + ' 個')),
+            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + (s.cookies + (s.server || 0)) + ' 個' + (s.server ? '（うちサーバーの cookie ' + s.server + ' 個）' : '') + '・localStorage ' + s.local + ' 個')),
+            h('button', { class: 'btn small', type: 'button', onclick: () => siteDetail(s.origin) }, '見る'),
+            h('button', { class: 'btn small', type: 'button', onclick: () => permDialog(s.origin) }, '権限'),
             h('button', { class: 'btn small', type: 'button', onclick: () => { wv.siteData.clear(s.origin); paint(); } }, '消す'))));
         };
         paint();
         ui.modal({ parent: win, title: 'サイトのデータ', width: 460, body: [
-          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
+          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。サーバーの cookie（ログインなど）は、cookie を運べるプロキシ（設定 → ネットワーク）のときだけ保存されます。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
         buttons: [{ label: 'すべて消す', danger: true, value: () => { ui.confirm('保存してあるサイトのデータをすべて消しますか?（ログインしていたサイトは、ログアウトした状態になります）', { ok: 'すべて消す', danger: true }).then(ok => { if (ok) { wv.siteData.clear(); paint(); } }); return ui.KEEP; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
+      }
+      // サイトの権限（8.1）: 権限ごとに「許可・確認する・ブロック」を選ぶ
+      function permDialog(og) {
+        const P = wv.perms.list, cur0 = wv.perms.all(og), raw = {};
+        Object.keys(P).forEach(k => { const v = wv.perms.get(og, k); raw[k] = v; });
+        const rows = Object.keys(P).map(k => {
+          const sel = h('select', { class: 'sel', 'aria-label': P[k].label, id: 'hb-perm-' + k + '-' + win.pid },
+            h('option', { value: 'allow', selected: cur0[k] === 'allow' }, '許可'), h('option', { value: 'ask', selected: cur0[k] === 'ask' }, '確認する'), h('option', { value: 'block', selected: cur0[k] === 'block' }, 'ブロック'));
+          sel.addEventListener('change', () => { wv.perms.set(og, k, sel.value === P[k].def ? null : sel.value); });
+          return h('div', { class: 'hb-perm-row' }, h('label', { for: sel.id }, P[k].label, P[k].def === 'allow' ? h('small', null, '（既定は許可）') : null), sel);
+        });
+        ui.modal({ parent: win, title: og.replace(/^https?:\/\//, '') + ' の権限', width: 460, body: [
+          h('p', { class: 'modal-msg' }, '「確認する」は、サイトが初めて使うときに聞きます。変えたあとは、ページを再読み込みすると反映されます。直接モードでは、「ブロック」以外のときにブラウザー自身も許可を聞くことがあります。'),
+          h('div', { class: 'hb-perms' }, rows)],
+          buttons: [{ label: 'すべて既定に戻す', value: () => { wv.perms.clear(og); ui.toast('既定に戻しました'); return true; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
+      }
+      // サイトのデータの中身を見る（8.0.2）
+      function siteDetail(og) {
+        const d = wv.siteData.detail(og), cut = v => { v = String(v); return v.length > 120 ? v.slice(0, 120) + '…' : v; };
+        const fmtExp = c => c.exp ? new Date(c.exp).toLocaleString('ja-JP') : 'セッション';
+        const rows = (title, list) => list.length ? [h('h3', { class: 'hb-sd-h' }, title + '（' + list.length + '）'), h('table', { class: 'tbl hb-sd-tbl' }, h('tbody', null, list))] : [];
+        const page = Object.keys(d.cookies).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.cookies[k])))));
+        const server = d.server.map(c => h('tr', null, h('td', null, h('b', null, c.name)), h('td', null, h('code', null, cut(c.value)), h('br'), h('small', null, (c.host ? '' : '.') + c.domain + c.path + ' ・ ' + fmtExp(c) + (c.http ? ' ・ HttpOnly' : '') + (c.secure ? ' ・ Secure' : '')))));
+        const local = Object.keys(d.local).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.local[k])))));
+        const body = [].concat(rows('サーバーの cookie', server), rows('ページが書いた cookie', page), rows('localStorage', local));
+        ui.modal({ parent: win, title: og.replace(/^https?:\/\//, '') + ' のデータ', width: 560, body: body.length ? body : [h('p', { class: 'modal-msg' }, 'データはありません。')],
+          buttons: [{ label: '閉じる', primary: true, cancel: true, value: true }] });
       }
       function addMark() {
         if (cur === 'about:home' || cur === 'about:hbrowser') { ui.toast('このページはブックマークできません'); return; }

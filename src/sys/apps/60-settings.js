@@ -228,7 +228,7 @@
           const ta = h('textarea', { class: 'inp st-area', id: 'st-proxies', spellcheck: 'false', disabled: !admin, 'aria-label': 'CORSプロキシ一覧' }, OS.net.list().join('\n'));
           page.append(h('h2', null, 'ネットワーク'), adminNote(),
             h('h3', null, 'CORSプロキシ'),
-            h('p', null, 'hBrowser のプロキシモードとダウンロード（wget を含む）で使います。起動時に各プロキシの速さを測って順番を決め（proxyrank.service）、その順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使います。{url} の部分がエンコードされたURLに、{rawurl} はそのままのURLに置き換わります。JSON で返すプロキシは、後ろに「 json:キー」を付けます（例: … json:contents）。いずれも外部の無料サービスなので、止まったり制限がかかったりすることがあります。'),
+            h('p', null, 'hBrowser のプロキシモードとダウンロード（wget を含む）で使います。起動時に各プロキシの速さを測って順番を決め（proxyrank.service）、その順に 2 秒ずつずらして同時に試し、最初に返事が来たものを使います。{url} の部分がエンコードされたURLに、{rawurl} はそのままのURLに置き換わります。JSON で返すプロキシは、後ろに「 json:キー」を付けます（例: … json:contents）。サイトの cookie（ログインなど）を運べるプロキシは、後ろに「 cookie」を付けます（請求の X-Relay-Cookie をサイトへの Cookie にし、サイトの Set-Cookie を X-Relay-Set-Cookie で返すもの。返事に X-Relay-Features: cookie を付けるプロキシは、付けなくても分かります）。いずれも外部の無料サービスなので、止まったり制限がかかったりすることがあります。'),
             ta,
             h('div', { class: 'st-row' },
               h('button', { class: 'btn primary', type: 'button', disabled: !admin, onclick: () => { try { const l = ta.value.split('\n').map(s => s.trim()).filter(s => /\{(raw)?url\}/.test(s)); OS.config.set('proxies', l); ta.value = l.join('\n'); ui.toast('プロキシ設定を保存しました'); } catch (e) { err(e); } } }, '保存'),

@@ -2256,3 +2256,14 @@ div.hk-al-main{cursor:default}
 .hx-row2>*{flex:1;min-width:0}
 .hx-perm{display:flex;gap:6px;align-items:center;font-size:13px}
 .hx-agree{display:block;margin-top:8px;font-size:13px}
+.hb-sd-h{margin:10px 0 4px;font-size:13px}
+.hb-sd-tbl td{vertical-align:top;font-size:12.5px;word-break:break-all}
+.hb-sd-tbl td:first-child{width:30%}
+.hb-sd-tbl small{color:var(--ink-2)}
+.hb-perm-ask{display:flex;gap:12px;align-items:center}
+.hb-perm-ask .ico{flex:none;color:#1a5fb4}
+.hb-perm-ask p{margin:0;line-height:1.6}
+.hb-perms{display:flex;flex-direction:column;gap:4px;max-height:340px;overflow:auto;margin-top:6px}
+.hb-perm-row{display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid var(--line)}
+.hb-perm-row label{flex:1;font-size:13.5px}
+.hb-perm-row small{color:var(--ink-2);margin-left:4px}
