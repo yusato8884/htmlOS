@@ -185,7 +185,7 @@
         if (/OS\.config\.set\s*\(|OS\.htui\.setPrefs\s*\(/.test(code)) r.push('system');
         return r;
       },
-      guide: () => 'https://github.com/yusato8884/htmlOS/blob/main/hStore/README.md'
+      guide: () => 'https://yusato8884.github.io/htmlOS/hStore/README.md' // hBrowser で開く
     },
     // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json と app.js（ビルドしたもの）を書く
     package(fsx, proj, info) {
@@ -519,7 +519,7 @@
           h('div', { class: 'hx-row2' }, h('label', { class: 'hx-field' }, h('span', null, '作者名'), auIn), h('label', { class: 'hx-field' }, h('span', null, 'ライセンス'), lic)),
           h('div', { class: 'hx-field' }, h('span', null, '権限（コードで使っているものに印が付いています）'), h('div', { class: 'hx-perms' }, pchecks)),
           h('label', { class: 'hx-field' }, h('span', null, '審査へのメモ'), note),
-          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), target: '_blank', rel: 'noopener' }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
+          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), onclick: e => { e.preventDefault(); OS.htui.run('hbrowser', S.store.guide()); } }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
           buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: '申請の Issue を開く', primary: true, value: () => {
             if (!S.store.idRe.test(idIn.value.trim())) { msg.textContent = 'ID は com.example.appname のような形にしてください'; return ui.KEEP; }
             if (!auIn.value.trim()) { msg.textContent = '作者名を入れてください'; return ui.KEEP; }

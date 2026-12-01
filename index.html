@@ -1337,7 +1337,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
         if (/OS\.config\.set\s*\(|OS\.htui\.setPrefs\s*\(/.test(code)) r.push('system');
         return r;
       },
-      guide: () => 'https://github.com/yusato8884/htmlOS/blob/main/hStore/README.md'
+      guide: () => 'https://yusato8884.github.io/htmlOS/hStore/README.md' // hBrowser で開く
     },
     // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json と app.js（ビルドしたもの）を書く
     package(fsx, proj, info) {
@@ -1671,7 +1671,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           h('div', { class: 'hx-row2' }, h('label', { class: 'hx-field' }, h('span', null, '作者名'), auIn), h('label', { class: 'hx-field' }, h('span', null, 'ライセンス'), lic)),
           h('div', { class: 'hx-field' }, h('span', null, '権限（コードで使っているものに印が付いています）'), h('div', { class: 'hx-perms' }, pchecks)),
           h('label', { class: 'hx-field' }, h('span', null, '審査へのメモ'), note),
-          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), target: '_blank', rel: 'noopener' }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
+          h('label', { class: 'hx-agree' }, agree, ' ', h('a', { href: S.store.guide(), onclick: e => { e.preventDefault(); OS.htui.run('hbrowser', S.store.guide()); } }, '審査条件'), 'を読みました。自分で作ったアプリで、公開してよいものです'), msg],
           buttons: [{ label: 'キャンセル', cancel: true, value: false }, { label: '申請の Issue を開く', primary: true, value: () => {
             if (!S.store.idRe.test(idIn.value.trim())) { msg.textContent = 'ID は com.example.appname のような形にしてください'; return ui.KEEP; }
             if (!auIn.value.trim()) { msg.textContent = '作者名を入れてください'; return ui.KEEP; }
@@ -1851,11 +1851,35 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           if (iv) iv.hide();
           return wv.load(DDG_HOME).then(() => { if (homeTry && cur === 'about:home' && wv.url && wv.url !== DDG_HOME) { cur = wv.url; url.value = cur; } homeTry = false; });
         }
+        if (/^https?:/i.test(u) && /\.(md|markdown)$/i.test(u.split(/[?#]/)[0])) return mdPage(u); // 8.0: Markdown は読める形にして表示する
         if (iwaOn() && /^https?:/i.test(u)) return ivLoad(u);
         if (iv) iv.hide();
         if (u === 'about:home') return homePage(true); // ネットにつながっていない
         if (u === 'about:hbrowser') return homePage();
         return wv.load(u).then(() => { if (wv.url && wv.url !== cur) { cur = wv.url; url.value = cur; } });
+      }
+
+      // Markdown のページ（8.0。hStore の審査条件など）: 取ってきて hMark と同じ変換で HTML にして表示する
+      const MD_CSS = 'body{margin:0;background:#fff;color:#1d1d20;font:15px/1.75 system-ui,"Noto Sans JP",sans-serif}.md{max-width:820px;margin:0 auto;padding:28px 24px 60px}' +
+        'h1,h2,h3{line-height:1.35;margin:1.6em 0 .5em}h1{font-size:1.9em;margin-top:.4em}h2{font-size:1.4em;padding-bottom:.25em;border-bottom:1px solid #ddd}h3{font-size:1.15em}' +
+        'a{color:#1a5fb4}code{font:.9em ui-monospace,monospace;background:#f1f1f4;padding:.1em .35em;border-radius:4px}pre{background:#f6f6f8;border:1px solid #e3e3e8;border-radius:8px;padding:12px 14px;overflow:auto;line-height:1.5}pre code{background:none;padding:0}' +
+        'table{border-collapse:collapse;margin:1em 0;display:block;overflow:auto}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left;vertical-align:top}th{background:#f6f6f8}blockquote{margin:1em 0;padding:.2em 1em;border-left:4px solid #ccd;color:#555}img{max-width:100%}li{margin:.2em 0}hr{border:0;border-top:1px solid #ddd}';
+      async function mdPage(u) {
+        if (iv) iv.hide();
+        const my = u;
+        status.textContent = '読み込んでいます…';
+        let text = null, err = null;
+        // htmlOS のリポジトリの GitHub Pages が使えない（学校のフィルターなど）ときは raw.githubusercontent.com から
+        const tries = [u, u.replace(/^https:\/\/yusato8884\.github\.io\/htmlOS\//, 'https://raw.githubusercontent.com/yusato8884/htmlOS/main/')].filter((x, i, a) => a.indexOf(x) === i);
+        for (const t of tries) { try { text = await (await OS.net.get(t)).text(); break; } catch (e) { err = err || e; } }
+        if (cur !== my) return;
+        if (text == null) { showMsg('ページを取得できませんでした', [u, err ? err.message : ''], [h('button', { class: 'btn', type: 'button', onclick: () => go(cur, false) }, '再試行')]); status.textContent = ''; return; }
+        const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+        const title = ((text.match(/^#\s+(.+)$/m) || [])[1] || decodeURIComponent(u.split(/[?#]/)[0].split('/').pop())).replace(/[*`_]/g, '');
+        const body = OS.markdown ? OS.markdown(text, s => { try { return new URL(s, u).href; } catch (e) { return s; } }) : '<pre>' + esc(text) + '</pre>';
+        wv.html('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + MD_CSS + '</style></head><body><article class="md">' + body + '</article></body></html>', u);
+        win.setTitle(title + ' — hBrowser');
+        status.textContent = 'Markdown を読みやすい形で表示しています';
       }
 
       function homePage(offline) {
@@ -3969,7 +3993,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     forget(file) { const d = OS.store.installed(); let ch = false; for (const k in d) if (d[k].file === file || k + '.js' === file) { delete d[k]; ch = true; } if (ch) OS.store._save(d); },
     async updates(force) { const c = await OS.store.catalog(force), d = OS.store.installed(); return c.filter(a => d[a.id] && OS.pkg.list().includes(d[a.id].file) && cmpVer(d[a.id].version, a.version) < 0); },
     issuesUrl: () => 'https://github.com/' + STORE.repo + '/issues',
-    guideUrl: () => 'https://github.com/' + STORE.repo + '/blob/main/hStore/README.md'
+    guideUrl: () => STORE.bases[0] + 'README.md' // hBrowser で開く（Markdown を読める形にして表示する）
   };
 
   OS.registerApp({
@@ -4046,7 +4070,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
           const load = force => OS.store.catalog(force).then(a => { apps = a; paint(apps); }, e => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, e.message), h('p', { class: 'hs-msg' }, '学校などで github.io が使えないときは、設定 → ネットワーク のプロキシを使って取りに行きます。')); });
           pane.append(h('div', { class: 'hs-bar' }, search,
             h('button', { class: 'btn small', type: 'button', onclick: () => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, '読み込んでいます…')); load(true); } }, OS.icon('reload', 14), '再読み込み'),
-            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => window.open(OS.store.guideUrl(), '_blank', 'noopener') }, OS.icon('share', 14), 'アプリを公開するには')),
+            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => OS.htui.run('hbrowser', OS.store.guideUrl()) }, OS.icon('share', 14), 'アプリを公開するには（審査条件）')),
             list,
             h('p', { class: 'hs-foot' }, '審査に合格したアプリだけが並びます。自分のアプリは HTUi Studio の「hStore に送信」から申請でき、2 週間ごとの審査に合格すると公開されます。'));
           load(false);
@@ -19044,7 +19068,7 @@ div.hk-al-main{cursor:default}
 (function () {
   'use strict';
   // コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）、描画エンジン HTUi SDK は惑星の名前（2 = Jupiter、3.0 = Venus）
-  var MEDIA_VERSION = '8.0.0', MEDIA_BUILD = '74', MEDIA_CODENAME = 'Rigel';
+  var MEDIA_VERSION = '8.0.1', MEDIA_BUILD = '75', MEDIA_CODENAME = 'Rigel';
   var BOOT = window.BOOT = {};
   var P = 'htmlos:';
 

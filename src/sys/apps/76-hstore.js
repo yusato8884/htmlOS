@@ -82,7 +82,7 @@
     forget(file) { const d = OS.store.installed(); let ch = false; for (const k in d) if (d[k].file === file || k + '.js' === file) { delete d[k]; ch = true; } if (ch) OS.store._save(d); },
     async updates(force) { const c = await OS.store.catalog(force), d = OS.store.installed(); return c.filter(a => d[a.id] && OS.pkg.list().includes(d[a.id].file) && cmpVer(d[a.id].version, a.version) < 0); },
     issuesUrl: () => 'https://github.com/' + STORE.repo + '/issues',
-    guideUrl: () => 'https://github.com/' + STORE.repo + '/blob/main/hStore/README.md'
+    guideUrl: () => STORE.bases[0] + 'README.md' // hBrowser で開く（Markdown を読める形にして表示する）
   };
 
   OS.registerApp({
@@ -159,7 +159,7 @@
           const load = force => OS.store.catalog(force).then(a => { apps = a; paint(apps); }, e => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, e.message), h('p', { class: 'hs-msg' }, '学校などで github.io が使えないときは、設定 → ネットワーク のプロキシを使って取りに行きます。')); });
           pane.append(h('div', { class: 'hs-bar' }, search,
             h('button', { class: 'btn small', type: 'button', onclick: () => { list.textContent = ''; list.append(h('p', { class: 'hs-msg' }, '読み込んでいます…')); load(true); } }, OS.icon('reload', 14), '再読み込み'),
-            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => window.open(OS.store.guideUrl(), '_blank', 'noopener') }, OS.icon('share', 14), 'アプリを公開するには')),
+            h('button', { class: 'btn small', type: 'button', title: 'アプリを公開するには', onclick: () => OS.htui.run('hbrowser', OS.store.guideUrl()) }, OS.icon('share', 14), 'アプリを公開するには（審査条件）')),
             list,
             h('p', { class: 'hs-foot' }, '審査に合格したアプリだけが並びます。自分のアプリは HTUi Studio の「hStore に送信」から申請でき、2 週間ごとの審査に合格すると公開されます。'));
           load(false);

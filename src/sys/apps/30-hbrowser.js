@@ -131,11 +131,35 @@
           if (iv) iv.hide();
           return wv.load(DDG_HOME).then(() => { if (homeTry && cur === 'about:home' && wv.url && wv.url !== DDG_HOME) { cur = wv.url; url.value = cur; } homeTry = false; });
         }
+        if (/^https?:/i.test(u) && /\.(md|markdown)$/i.test(u.split(/[?#]/)[0])) return mdPage(u); // 8.0: Markdown は読める形にして表示する
         if (iwaOn() && /^https?:/i.test(u)) return ivLoad(u);
         if (iv) iv.hide();
         if (u === 'about:home') return homePage(true); // ネットにつながっていない
         if (u === 'about:hbrowser') return homePage();
         return wv.load(u).then(() => { if (wv.url && wv.url !== cur) { cur = wv.url; url.value = cur; } });
+      }
+
+      // Markdown のページ（8.0。hStore の審査条件など）: 取ってきて hMark と同じ変換で HTML にして表示する
+      const MD_CSS = 'body{margin:0;background:#fff;color:#1d1d20;font:15px/1.75 system-ui,"Noto Sans JP",sans-serif}.md{max-width:820px;margin:0 auto;padding:28px 24px 60px}' +
+        'h1,h2,h3{line-height:1.35;margin:1.6em 0 .5em}h1{font-size:1.9em;margin-top:.4em}h2{font-size:1.4em;padding-bottom:.25em;border-bottom:1px solid #ddd}h3{font-size:1.15em}' +
+        'a{color:#1a5fb4}code{font:.9em ui-monospace,monospace;background:#f1f1f4;padding:.1em .35em;border-radius:4px}pre{background:#f6f6f8;border:1px solid #e3e3e8;border-radius:8px;padding:12px 14px;overflow:auto;line-height:1.5}pre code{background:none;padding:0}' +
+        'table{border-collapse:collapse;margin:1em 0;display:block;overflow:auto}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left;vertical-align:top}th{background:#f6f6f8}blockquote{margin:1em 0;padding:.2em 1em;border-left:4px solid #ccd;color:#555}img{max-width:100%}li{margin:.2em 0}hr{border:0;border-top:1px solid #ddd}';
+      async function mdPage(u) {
+        if (iv) iv.hide();
+        const my = u;
+        status.textContent = '読み込んでいます…';
+        let text = null, err = null;
+        // htmlOS のリポジトリの GitHub Pages が使えない（学校のフィルターなど）ときは raw.githubusercontent.com から
+        const tries = [u, u.replace(/^https:\/\/yusato8884\.github\.io\/htmlOS\//, 'https://raw.githubusercontent.com/yusato8884/htmlOS/main/')].filter((x, i, a) => a.indexOf(x) === i);
+        for (const t of tries) { try { text = await (await OS.net.get(t)).text(); break; } catch (e) { err = err || e; } }
+        if (cur !== my) return;
+        if (text == null) { showMsg('ページを取得できませんでした', [u, err ? err.message : ''], [h('button', { class: 'btn', type: 'button', onclick: () => go(cur, false) }, '再試行')]); status.textContent = ''; return; }
+        const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+        const title = ((text.match(/^#\s+(.+)$/m) || [])[1] || decodeURIComponent(u.split(/[?#]/)[0].split('/').pop())).replace(/[*`_]/g, '');
+        const body = OS.markdown ? OS.markdown(text, s => { try { return new URL(s, u).href; } catch (e) { return s; } }) : '<pre>' + esc(text) + '</pre>';
+        wv.html('<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' + MD_CSS + '</style></head><body><article class="md">' + body + '</article></body></html>', u);
+        win.setTitle(title + ' — hBrowser');
+        status.textContent = 'Markdown を読みやすい形で表示しています';
       }
 
       function homePage(offline) {

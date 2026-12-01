@@ -4,6 +4,11 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 8.0.1 の新しいところ
+
+- **hStore の審査条件を hBrowser で開く**: hStore の「アプリを公開するには（審査条件）」と、HTUi Studio の「hStore に送信」の「審査条件」は、hBrowser で開くようになりました
+- **hBrowser で Markdown を読める形に**: `.md` で終わる URL は、hMark と同じ変換で見出し・表・コードを整えて表示します（github.io が使えないときは raw.githubusercontent.com から取ります）
+
 ## htmlOS 8.0 Rigel（8.0.0）の新しいところ
 
 コードネームは **Rigel（リゲル・オリオン座）** です。
