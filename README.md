@@ -4,6 +4,16 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 7.4.3 の新しいところ
+
+- **hBrowser のプロキシモードで、React などで作られたアプリが動くように**: Base44 で作ったアプリ（例: https://tozai-sim.base44.app ）などが、真っ白や「Page Not Found」になっていたのを直しました
+  - ページから見た URL（`location`）を、表示中のページの URL に見えるようにしました（URL で画面を切り替えるアプリ用）
+  - `new URL('/api/…', location.href)` のように、今のページを基準にした URL を作れるようにしました
+  - ページ自身が処理するリンク・フォーム（React Router の `<Link>` など）は、hBrowser が横取りしないようにしました
+- **hBrowser がサイトのデータを保存するように**: プロキシモードで開いたサイトの cookie（`document.cookie`）と localStorage を `~/.config/hbrowser-sitedata.json`（本人だけが読める 600）に保存し、hBrowser を閉じたり再起動したりしても残るようにしました（ログインの状態や、アプリの設定など）
+  - ☆ メニューの「サイトのデータ（cookie など）」で、保存してあるサイトの一覧を見て、サイトごと・すべてを消せます
+  - サーバーが送る cookie（Set-Cookie）は、CORS プロキシを通すとブラウザに見えないため、保存できません
+
 ## htmlOS 7.4.2 の新しいところ
 
 - **hPlayer で PDF を表示**: hFS の PDF、「PCから」、「URL」の PDF を、ブラウザに入っている PDF ビューアで表示します（hFile で PDF を開いても hPlayer が開きます）

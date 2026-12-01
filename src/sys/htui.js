@@ -1475,10 +1475,56 @@
     ['pushState', 'replaceState'].forEach(function (n) {
       var orig = history[n];
       history[n] = function (st, t, u) {
-        if (u != null) { try { vurl = new URL(String(u), vurl).href; setBase(); send({ vurl: vurl }); } catch (e) { /* 変な URL */ } }
+        if (u != null) {
+          // 7.4.3: 本物の location（about:srcdoc、pathname は "srcdoc"）から作った URL は、表示中のページの URL の上に読み替える
+          var us = String(u).replace(/^about:srcdoc/, '');
+          if (location.pathname && us.indexOf(location.pathname) === 0 && location.pathname.charAt(0) !== '/') us = us.slice(location.pathname.length);
+          try { vurl = new URL(us, vurl).href; setBase(); send({ vurl: vurl }); } catch (e) { /* 変な URL */ }
+        }
         try { return orig.call(history, st, t); } catch (e) { /* 何もしない */ }
       };
     });
+    // ---- URL（7.4.3）: srcdoc の中では location.href が "about:srcdoc"、location.origin が "null" なので、
+    //   それを基準にした new URL('/api/…', location.href) が失敗する（Base44 などのアプリが真っ白になる）。基準がそれなら、表示中のページの URL を基準にする
+    var OURL = window.URL;
+    if (OURL) {
+      var fixBase = function (b) { var t = String(b); return t === 'about:srcdoc' || t === 'null' || t === 'about:blank' || t === location.href ? vurl : b; };
+      try {
+        var NURL = class URL extends OURL {
+          constructor(u, b) { if (arguments.length > 1 && b !== undefined) super(u, fixBase(b)); else super(u); }
+          static canParse(u, b) { try { return !!(arguments.length > 1 && b !== undefined ? new OURL(u, fixBase(b)) : new OURL(u)); } catch (e) { return false; } }
+          static parse(u, b) { try { return arguments.length > 1 && b !== undefined ? new NURL(u, b) : new NURL(u); } catch (e) { return null; } }
+        };
+        window.URL = NURL;
+      } catch (e) { /* 差し替えられない */ }
+    }
+    // ---- location（7.4.3）: srcdoc の中の本物の location は "about:srcdoc" のまま変えられないので、
+    //   URL で画面を切り替えるアプリ（React Router など。document.defaultView.location を読む）には、表示中のページの URL に見える location を渡す
+    var U = function () { try { return new OURL(vurl); } catch (e) { return new OURL('about:blank'); } };
+    var goto = function (u, rep) { try { send({ nav: new OURL(String(u), vurl).href, replace: !!rep }); } catch (e) { /* 変な URL */ } };
+    var fakeLoc = {
+      get href() { return vurl; }, set href(u) { goto(u); },
+      get origin() { return U().origin; }, get protocol() { return U().protocol; }, get host() { return U().host; }, get hostname() { return U().hostname; }, get port() { return U().port; },
+      get pathname() { return U().pathname; }, get search() { return U().search; }, get hash() { return U().hash; },
+      set hash(v) { var x = U(); x.hash = v; history.replaceState(history.state, '', x.href); window.dispatchEvent(new HashChangeEvent('hashchange')); },
+      get ancestorOrigins() { return location.ancestorOrigins; },
+      assign: function (u) { goto(u); }, replace: function (u) { goto(u, true); }, reload: function () { goto(vurl, true); }, toString: function () { return vurl; }
+    };
+    try {
+      var bound = new WeakMap();
+      var winProxy = new Proxy(window, {
+        get: function (t, k) {
+          if (k === 'location') return fakeLoc;
+          var v = Reflect.get(t, k, t);
+          if (typeof v !== 'function' || typeof k !== 'string' || /^[A-Z]/.test(k)) return v; // HTMLElement などのクラスはそのまま
+          if (!bound.has(v)) bound.set(v, v.bind(t));
+          return bound.get(v);
+        },
+        set: function (t, k, v) { return Reflect.set(t, k, v, t); },
+        has: function (t, k) { return k in t; }
+      });
+      Object.defineProperty(document, 'defaultView', { configurable: true, get: function () { return winProxy; } });
+    } catch (e) { /* 差し替えられない */ }
     // ---- fetch（親に頼む）
     var origFetch = window.fetch ? window.fetch.bind(window) : null, fseq = 0, waits = {};
     window.addEventListener('message', function (e) {
@@ -1570,24 +1616,41 @@
   }
   function wvAgent() {
     var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
+    // 7.4.3: リンクやフォームを、ページ自身が処理したとき（preventDefault を呼んだとき。React Router の <Link> など）は横取りしない。
+    //   iframe が勝手に移動しないように先に止めておき、ページの処理が終わってから（setTimeout 0）、ページが止めていなければ hBrowser で開く
+    var PD = Event.prototype.preventDefault;
+    Event.prototype.preventDefault = function () { this.__hbPage = true; return PD.call(this); };
+    var later = function (e, f) {
+      PD.call(e);
+      // 止めたことはページには見せない（React Router は defaultPrevented が true だと自分で処理しない）
+      try {
+        Object.defineProperty(e, 'defaultPrevented', { configurable: true, get: function () { return !!e.__hbPage; } });
+        Object.defineProperty(e, 'returnValue', { configurable: true, get: function () { return !e.__hbPage; }, set: function (v) { if (v === false) e.__hbPage = true; } });
+      } catch (x) { /* 見せ方を変えられなくても続ける */ }
+      setTimeout(function () { if (!e.__hbPage) f(); }, 0);
+    };
     document.addEventListener('click', function (e) {
       var a = e.target && e.target.closest && e.target.closest('a[href]');
-      if (!a) return;
+      if (!a || e.button > 0 || e.__hbPage) return;
       var raw = a.getAttribute('href') || '';
       if (raw.charAt(0) === '#') {
-        e.preventDefault();
-        var t = document.getElementById(raw.slice(1)) || document.getElementsByName(raw.slice(1))[0];
-        if (t) t.scrollIntoView();
+        later(e, function () {
+          var t = document.getElementById(raw.slice(1)) || document.getElementsByName(raw.slice(1))[0];
+          if (t) t.scrollIntoView();
+        });
         return;
       }
       if (/^javascript:/i.test(raw)) return;
-      if (/^hfs:/i.test(raw)) { e.preventDefault(); send({ nav: raw }); return; }
+      if (/^hfs:/i.test(raw)) { later(e, function () { send({ nav: raw }); }); return; }
       if (!/^https?:/i.test(a.href)) return;
-      e.preventDefault();
-      send({ nav: a.href, dl: a.hasAttribute('download') });
+      var href = a.href, dl = a.hasAttribute('download');
+      later(e, function () { send({ nav: href, dl: dl }); });
     }, true);
     document.addEventListener('submit', function (e) {
-      var f = e.target; e.preventDefault();
+      var f = e.target;
+      later(e, function () { sendForm(f); });
+    }, true);
+    function sendForm(f) {
       if ((f.getAttribute('method') || 'get').toLowerCase() === 'post') {
         var pu = new URL(f.getAttribute('action') || '', document.baseURI), body = new URLSearchParams();
         new FormData(f).forEach(function (v, k) { if (typeof v === 'string') body.append(k, v); });
@@ -1599,7 +1662,7 @@
       u.search = '';
       new FormData(f).forEach(function (v, k) { if (typeof v === 'string') u.searchParams.append(k, v); });
       send({ nav: u.href });
-    }, true);
+    }
     var title = function () { send({ title: document.title || '' }); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', title); else title();
   }
@@ -1632,11 +1695,34 @@
       wv.frame = null; el.textContent = '';
       el.append(h('div', { class: 'hb-page' }, h('h1', null, title), (lines || []).map(l => h('p', null, l)), h('div', { class: 'hb-marks' }, actions || [])));
     };
-    // サイトごとの localStorage と cookie（このウインドウを閉じるまで覚えておく）
-    const stores = {};
+    // サイトごとの localStorage と cookie（プロキシモードのページ用）
+    //   o.siteData にファイルのパスを渡すと、そこに保存して次からも使う（7.4.3。渡さなければ、このウインドウを閉じるまで覚えておく）
+    const stores = {}, sdPath = o.siteData || null, dirty = new Set();
     const originOf = u => { try { return new URL(u).origin; } catch (e) { return ''; } };
+    const readSD = () => { if (!sdPath) return {}; try { const d = JSON.parse(fsx().read(sdPath)); return d && typeof d === 'object' ? d : {}; } catch (e) { return {}; } };
+    let sdTimer = 0;
+    const flushSD = () => {
+      clearTimeout(sdTimer); sdTimer = 0;
+      if (!sdPath || !dirty.size) return;
+      try {
+        const f = fsx(), all = readSD(); // ほかの hBrowser のウインドウが保存した分は残す
+        dirty.forEach(og => { const st = stores[og]; if (st && (Object.keys(st.local).length || Object.keys(st.cookies).length)) all[og] = st; else delete all[og]; });
+        dirty.clear();
+        f.mkdir(OS.path.dir(sdPath), { parents: true });
+        f.write(sdPath, JSON.stringify(all));
+        try { f.chmod(sdPath, 0o600); } catch (e) { /* 権限を変えられなくても続ける */ }
+      } catch (e) { OS.klog && OS.klog('hBrowser: サイトのデータを保存できません: ' + e.message, 4); }
+    };
+    const saveSD = og => { if (!sdPath) return; dirty.add(og); clearTimeout(sdTimer); sdTimer = setTimeout(flushSD, 400); };
+    // 保存してあるサイトの一覧と消去（hBrowser の「サイトのデータ」から使う）
+    wv.siteData = {
+      list: () => { flushSD(); const all = sdPath ? readSD() : stores; return Object.keys(all).filter(og => og && og !== 'null').map(og => ({ origin: og, local: Object.keys(all[og].local || {}).length, cookies: Object.keys(all[og].cookies || {}).length })); },
+      clear: og => { const all = sdPath ? readSD() : {}; (og ? [og] : Object.keys(Object.assign({}, all, stores))).forEach(k => { stores[k] = { local: {}, cookies: {} }; dirty.add(k); }); flushSD(); }
+    };
     const inject = (doc, base) => {
-      const og = base ? originOf(base) : '', st = stores[og] || (stores[og] = { local: {}, cookies: {} });
+      const og = base ? originOf(base) : '';
+      if (sdPath && !dirty.has(og)) { const saved = readSD()[og]; if (saved) stores[og] = { local: saved.local || {}, cookies: saved.cookies || {} }; } // ほかのウインドウで変わっていたら、その内容で
+      const st = stores[og] || (stores[og] = { local: {}, cookies: {} });
       const C = { url: base || '', local: st.local, cookies: st.cookies };
       const js = s => '<scr' + 'ipt>' + s.replace(/<\//g, '<\\/') + '</scr' + 'ipt>';
       let pre = '';
@@ -1731,7 +1817,7 @@
       const d = e.data;
       if (d.hbrowser !== 1) { emit('message', d); return; }
       if (d.fetch && typeof d.fetch === 'object') { proxyFetch(d.fetch, e.source); return; }
-      if (d.store === 'local' || d.store === 'cookie') { const st = stores[originOf(wv.vurl || wv.url)] || (stores[originOf(wv.vurl || wv.url)] = { local: {}, cookies: {} }); if (d.data && typeof d.data === 'object') st[d.store === 'local' ? 'local' : 'cookies'] = d.data; return; }
+      if (d.store === 'local' || d.store === 'cookie') { const og = originOf(wv.vurl || wv.url), st = stores[og] || (stores[og] = { local: {}, cookies: {} }); if (d.data && typeof d.data === 'object') { st[d.store === 'local' ? 'local' : 'cookies'] = d.data; saveSD(og); } return; }
       if (typeof d.vurl === 'string') { wv.vurl = d.vurl; return; }
       if (typeof d.title === 'string') { setTitle(d.title); return; }
       if (d.note === 'post') { OS.ui.toast('フォームの送信（POST）はできません'); return; }
@@ -1761,7 +1847,7 @@
       finally { fetching--; }
     };
     window.addEventListener('message', onMsg);
-    wv.destroy = () => { wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
+    wv.destroy = () => { flushSD(); wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
     // ウインドウに入れたら、そのウインドウが閉じるときに一緒に片づける
     wv.attach = function (win, parentEl) {
       (parentEl || win.body).append(el);

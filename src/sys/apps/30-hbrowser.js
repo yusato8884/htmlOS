@@ -35,6 +35,7 @@
       const status = h('span', { class: 'grow' });
       const wv = OS.htui.WebView({
         proxy: cfg.proxy, label: 'ページ',
+        siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）
         onstatus: t => { status.textContent = t; },
         onnavigate: u => go(u),
         ondownload: u => download(u),
@@ -56,7 +57,8 @@
           h('span', { class: 'grow' }, url), bProxy,
           h('button', { class: 'tbtn', type: 'button', title: 'ブックマーク', 'aria-label': 'ブックマーク', onclick: e => OS.htui.menu(e.currentTarget, [
             { label: 'このページをブックマーク', icon: 'star', act: addMark },
-            { label: 'hBrowser のホーム（ブックマーク一覧）', icon: 'home', act: () => go('about:hbrowser') }
+            { label: 'hBrowser のホーム（ブックマーク一覧）', icon: 'home', act: () => go('about:hbrowser') },
+            { label: 'サイトのデータ（cookie など）', icon: 'trash', act: siteDataDialog }
           ].concat(cfg.marks.length ? [{ sep: true }] : [], cfg.marks.slice(0, 15).map(m => ({ label: m.title, icon: 'globe', act: () => go(m.url) }))), true) }, OS.icon('star', 16)),
           h('button', { class: 'tbtn', type: 'button', title: 'ダウンロード', 'aria-label': 'ダウンロード', onclick: e => OS.htui.menu(e.currentTarget, [
             { label: 'このページのHTMLを保存', icon: 'save', act: savePage },
@@ -153,6 +155,22 @@
           h('p', null, 'ダウンロードしたファイルは hFS の ~/Downloads に保存されます。')));
       }
 
+      // 保存してあるサイトのデータ（プロキシモードの cookie と localStorage）を見る・消す（7.4.3）
+      function siteDataDialog() {
+        const box = h('div', { class: 'hb-sd' });
+        const paint = () => {
+          box.textContent = '';
+          const l = wv.siteData.list();
+          if (!l.length) { box.append(h('p', { class: 'modal-msg' }, '保存してあるサイトのデータはありません。')); return; }
+          l.sort((a, b) => a.origin.localeCompare(b.origin)).forEach(s => box.append(h('div', { class: 'hb-sd-row' },
+            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + s.cookies + ' 個・localStorage ' + s.local + ' 個')),
+            h('button', { class: 'btn small', type: 'button', onclick: () => { wv.siteData.clear(s.origin); paint(); } }, '消す'))));
+        };
+        paint();
+        ui.modal({ parent: win, title: 'サイトのデータ', width: 460, body: [
+          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
+        buttons: [{ label: 'すべて消す', danger: true, value: () => { ui.confirm('保存してあるサイトのデータをすべて消しますか?（ログインしていたサイトは、ログアウトした状態になります）', { ok: 'すべて消す', danger: true }).then(ok => { if (ok) { wv.siteData.clear(); paint(); } }); return ui.KEEP; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
+      }
       function addMark() {
         if (cur === 'about:home' || cur === 'about:hbrowser') { ui.toast('このページはブックマークできません'); return; }
         if (cfg.marks.some(m => m.url === cur)) { ui.toast('すでにブックマークされています'); return; }

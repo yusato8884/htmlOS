@@ -2226,3 +2226,8 @@ div.hk-al-main{cursor:default}
 .hb-hint{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#fff1e6;color:#8f3b00;font-size:12.5px;border-bottom:1px solid var(--line);line-height:1.5}
 .hb-hint[hidden]{display:none}
 .hb-hint .tbtn{color:inherit}
+.hb-sd{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto;margin-top:8px}
+.hb-sd-row{display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+.hb-sd-row .grow{flex:1;display:flex;flex-direction:column;min-width:0}
+.hb-sd-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb-sd-row small{opacity:.7}
