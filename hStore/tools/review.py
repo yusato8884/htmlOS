@@ -3,7 +3,7 @@
 
   python3 hStore/tools/review.py check <フォルダ> [--owner <GitHubユーザー>]
                                                          manifest.json と app.js を自動チェックする（結果を JSON で出す）
-  python3 hStore/tools/review.py issue <issue.json>      GitHub の申請 Issue（gh issue view N --json number,title,body,author）から
+  python3 hStore/tools/review.py issue <issue.json>      GitHub の申請 Issue（gh api repos/yusato8884/htmlOS/issues/N の JSON）から
                                                          manifest.json と app.js を取り出して <作業フォルダ>/<ID>/ に置き、check する
   python3 hStore/tools/review.py add <フォルダ> --owner <GitHubユーザー> --issue <番号>
                                                          合格したアプリを hStore/<ID>/ に入れて index.json を作り直す
@@ -184,7 +184,7 @@ def blocks(body):
 def from_issue(issue_json, work):
     iss = json.load(open(issue_json, encoding='utf-8'))
     body = iss.get('body') or ''
-    owner = (iss.get('author') or {}).get('login')
+    owner = (iss.get('author') or iss.get('user') or {}).get('login')  # gh issue view の author / REST の user
     b = blocks(body)
     tmp = tempfile.mkdtemp(dir=work)
     if 'manifest.json' in b and 'app.js' in b:

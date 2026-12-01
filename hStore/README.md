@@ -99,11 +99,16 @@ hStore/
 2 週間ごとに、Claude の定期タスクが次のように審査します。
 
 ```sh
-gh issue list --repo yusato8884/htmlOS --state open --search "[hStore 申請] in:title" --json number
-gh issue view N --repo yusato8884/htmlOS --json number,title,body,author > issue.json
-python3 hStore/tools/review.py issue issue.json work/     # 取り出して自動チェック
+# 申請の一覧（タイトルが [hStore 申請] で始まる、開いている Issue）
+gh api 'repos/yusato8884/htmlOS/issues?state=open&per_page=100' --jq '.[] | select(.pull_request == null) | select(.title | startswith("[hStore 申請]")) | .number'
+gh api repos/yusato8884/htmlOS/issues/N > issue.json
+python3 hStore/tools/review.py issue issue.json work/      # 取り出して自動チェック
 # app.js を読んで「安全」「内容」を確かめる
 python3 hStore/tools/review.py add work/<ID> --owner <申請者> --issue N   # 合格: hStore/<ID>/ に入れて index.json を作り直す
+# 結果を書いて閉じる
+gh api -X POST repos/yusato8884/htmlOS/issues/N/comments -f body='…'
+gh api -X POST repos/yusato8884/htmlOS/issues/N/labels -f 'labels[]=hstore-approved'   # 不合格は hstore-rejected
+gh api -X PATCH repos/yusato8884/htmlOS/issues/N -f state=closed -f state_reason=completed   # 不合格は not_planned
 ```
 
 合格したら `hStore: <ID> <版> を追加（#N）` でコミットして push し、Issue に結果を書いて閉じます。
