@@ -148,6 +148,8 @@
     mine: '<circle cx="12" cy="13" r="5.5"/><path d="M12 4v3.5M12 18.5V21M3.5 13H6.5M17.5 13h3M6 7l2.1 2.1M18 7l-2.1 2.1M6 19l2.1-2.1M18 19l-2.1-2.1"/><circle cx="10" cy="11" r="1"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>',
     drive: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M11 14h6"/>',
+    devtools: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8.5 12.5L6 15l2.5 2.5M11.5 17.5h5"/>', // 9.3: 開発者ツール
+    ban: '<circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/>',
     code: '<path d="M9 4C6 4 7.5 10 4.5 12 7.5 14 6 20 9 20M15 4c3 0 1.5 6 4.5 8-3 2-1.5 8-4.5 8"/>',
     hammer: '<path d="M13 7l4-4 4 4-4 4zM15 9L5 19a1.4 1.4 0 0 1-2-2L13 7"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',

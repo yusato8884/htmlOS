@@ -2206,6 +2206,173 @@
     // ページから外へのリンク（window.open）は hBrowser で開く
     window.open = function (u) { if (u) { try { send({ nav: new URL(String(u), vurl).href }); } catch (e) { /* 無視 */ } } return null; };
   }
+  // 開発者ツール（9.3）: ページの中で動く小さなスクリプト。console と例外を親（hBrowser）に送り、親の頼みで式を評価し、DOM の木を返す
+  //   オブジェクトは id で覚えておき、開いたときに中身を返す（DevTools と同じく、あとから開ける）
+  function wvDev() {
+    var send = function (m) { try { parent.postMessage({ hbrowser: 1, dev: m }, '*'); } catch (e) { /* 親がいない */ } };
+    var C = window.console || {}, orig = {}, refs = [], domRefs = [], groupLv = 0;
+    var MAXREF = 5000;
+    var keep = function (v) { refs.push(v); if (refs.length > MAXREF) refs[refs.length - MAXREF - 1] = undefined; return refs.length - 1; };
+    var short = function (s, n) { s = String(s); return s.length > n ? s.slice(0, n) + '…' : s; };
+    function nodeLabel(n) {
+      if (n.nodeType === 1) { var t = '<' + n.nodeName.toLowerCase(); if (n.id) t += '#' + n.id; if (typeof n.className === 'string' && n.className.trim()) t += '.' + n.className.trim().split(/\s+/).slice(0, 3).join('.'); return t + '>'; }
+      if (n.nodeType === 3) return '#text "' + short(n.nodeValue, 40) + '"';
+      if (n.nodeType === 9) return '#document';
+      return n.nodeName;
+    }
+    function prim(v) {
+      var t = typeof v;
+      if (v === null) return 'null'; if (t === 'undefined') return 'undefined';
+      if (t === 'string') return JSON.stringify(short(v, 60)); if (t === 'bigint') return v + 'n';
+      if (t === 'number' || t === 'boolean' || t === 'symbol') return String(v);
+      if (t === 'function') return 'ƒ';
+      if (Array.isArray(v)) return 'Array(' + v.length + ')';
+      try { if (typeof Node !== 'undefined' && v instanceof Node) return nodeLabel(v); } catch (e) { /* 無視 */ }
+      return (v.constructor && v.constructor.name) === 'Object' || !v.constructor ? '{…}' : v.constructor.name;
+    }
+    function ser(v) {
+      var t = typeof v;
+      try {
+        if (v === null) return { t: 'null' };
+        if (t === 'undefined') return { t: 'undef' };
+        if (t === 'string') return { t: 'str', v: short(v, 20000) };
+        if (t === 'number') return { t: 'num', v: Object.is(v, -0) ? '-0' : String(v) };
+        if (t === 'bigint') return { t: 'num', v: v + 'n' };
+        if (t === 'boolean') return { t: 'bool', v: String(v) };
+        if (t === 'symbol') return { t: 'sym', v: String(v) };
+        if (t === 'function') { var src = ''; try { src = short(Function.prototype.toString.call(v), 300); } catch (e) { /* 無視 */ } return { t: 'fn', v: 'ƒ ' + (v.name || '(匿名)') + '()', src: src, id: keep(v) }; }
+        if (v instanceof Error || (v && typeof v.stack === 'string' && typeof v.message === 'string')) return { t: 'err', v: (v.name || 'Error') + ': ' + v.message, stack: short(v.stack || '', 4000), id: keep(v) };
+        if (typeof Node !== 'undefined' && v instanceof Node) return { t: 'el', v: nodeLabel(v), id: keep(v) };
+        var isArr = Array.isArray(v), view = !isArr && ArrayBuffer.isView && ArrayBuffer.isView(v) && !(v instanceof DataView);
+        var name = isArr ? 'Array' : (v.constructor && v.constructor.name) || 'Object', pv;
+        if (isArr || view) pv = name + '(' + v.length + ') [' + Array.prototype.slice.call(v, 0, 8).map(prim).join(', ') + (v.length > 8 ? ', …' : '') + ']';
+        else if (v instanceof Map) { var a = []; v.forEach(function (x, k) { if (a.length < 5) a.push(prim(k) + ' => ' + prim(x)); }); pv = 'Map(' + v.size + ') {' + a.join(', ') + (v.size > 5 ? ', …' : '') + '}'; }
+        else if (v instanceof Set) { var b = []; v.forEach(function (x) { if (b.length < 8) b.push(prim(x)); }); pv = 'Set(' + v.size + ') {' + b.join(', ') + (v.size > 8 ? ', …' : '') + '}'; }
+        else if (v instanceof Date) pv = isNaN(v) ? 'Invalid Date' : v.toString();
+        else if (v instanceof RegExp) pv = String(v);
+        else if (v instanceof Promise) pv = 'Promise {…}';
+        else { var ks = []; try { ks = Object.keys(v); } catch (e) { /* 読めない */ } pv = (name === 'Object' ? '' : name + ' ') + '{' + ks.slice(0, 6).map(function (k) { var x; try { x = v[k]; } catch (e) { x = '?'; } return k + ': ' + prim(x); }).join(', ') + (ks.length > 6 ? ', …' : '') + '}'; }
+        return { t: isArr || view ? 'arr' : 'obj', v: pv, id: keep(v) };
+      } catch (e) { return { t: 'str', v: '[読めない値]' }; }
+    }
+    // 中身（開いたとき）
+    function props(v) {
+      var out = [], add = function (k, x) { if (out.length < 300) out.push([String(k), ser(x)]); };
+      try {
+        if (v instanceof Map) { var i = 0; v.forEach(function (x, k) { add('[' + (i++) + '] ' + prim(k) + ' =>', x); }); return out; }
+        if (v instanceof Set) { var j = 0; v.forEach(function (x) { add('[' + (j++) + ']', x); }); return out; }
+        if (typeof Node !== 'undefined' && v instanceof Node && v.nodeType === 1) {
+          add('tagName', v.tagName); add('id', v.id); add('className', v.className); add('attributes', Array.prototype.map.call(v.attributes, function (a) { return a.name + '="' + a.value + '"'; }));
+          add('children', Array.prototype.slice.call(v.children)); add('textContent', short(v.textContent || '', 500)); add('style', v.getAttribute('style') || ''); add('parentElement', v.parentElement);
+          return out;
+        }
+        var names = Object.getOwnPropertyNames(v);
+        if (v === window) names = Object.keys(v);
+        names.forEach(function (k) { if (k === 'caller' || k === 'callee' || k === 'arguments') return; var x; try { x = v[k]; } catch (e) { x = '[読めない値]'; } add(k, x); });
+        var pr = Object.getPrototypeOf(v);
+        if (pr && pr !== Object.prototype && pr !== Array.prototype && out.length < 300) out.push(['[[Prototype]]', { t: 'obj', v: (pr.constructor && pr.constructor.name) || 'Object', id: keep(pr) }]);
+      } catch (e) { /* 読めない */ }
+      return out;
+    }
+    // console.log の %s %d %i %f %o %O %c
+    function fmt(args) {
+      var a = Array.prototype.slice.call(args), out = [];
+      if (typeof a[0] === 'string' && /%[sdifoOc%]/.test(a[0])) {
+        var f = a.shift(), css = '', i = 0, buf = '';
+        var flush = function () { if (buf) out.push({ t: 'str', v: buf, css: css }); buf = ''; };
+        for (; i < f.length; i++) {
+          var c = f[i];
+          if (c !== '%' || i === f.length - 1) { buf += c; continue; }
+          var k = f[++i];
+          if (k === '%') { buf += '%'; continue; }
+          if (k === 'c') { flush(); css = String(a.length ? a.shift() : ''); continue; }
+          if (!a.length) { buf += '%' + k; continue; }
+          var x = a.shift();
+          if (k === 's') buf += typeof x === 'string' ? x : prim(x);
+          else if (k === 'd' || k === 'i') buf += parseInt(x, 10);
+          else if (k === 'f') buf += parseFloat(x);
+          else { flush(); out.push(ser(x)); }
+        }
+        flush();
+      }
+      return out.concat(a.map(ser));
+    }
+    var stackOf = function () { try { throw new Error(); } catch (e) { return String(e.stack || '').split('\n').slice(3).join('\n'); } };
+    var log = function (level, args, extra) { var m = { type: 'log', level: level, args: args, group: groupLv }; if (extra) for (var k in extra) m[k] = extra[k]; send(m); };
+    var counts = {}, timers = {};
+    var wrap = function (name, level, make) {
+      orig[name] = C[name];
+      C[name] = function () { try { var r = make ? make.apply(null, arguments) : fmt(arguments); if (r) log(level, r); } catch (e) { /* 無視 */ } if (orig[name]) { try { return orig[name].apply(C, arguments); } catch (e) { /* 無視 */ } } };
+    };
+    try {
+      wrap('log', 'log'); wrap('info', 'info'); wrap('warn', 'warn'); wrap('error', 'error'); wrap('debug', 'debug'); wrap('dir', 'log'); wrap('dirxml', 'log'); wrap('table', 'log');
+      wrap('trace', 'log', function () { var r = fmt(arguments); log('log', r.length ? r : [{ t: 'str', v: 'console.trace' }], { stack: stackOf() }); return null; });
+      wrap('assert', 'error', function (c) { if (c) return null; var r = fmt(Array.prototype.slice.call(arguments, 1)); return [{ t: 'str', v: 'Assertion failed' + (r.length ? ':' : '') }].concat(r); });
+      wrap('clear', 'log', function () { send({ type: 'clear' }); return null; });
+      wrap('group', 'log', function () { var r = fmt(arguments); log('log', r.length ? r : [{ t: 'str', v: 'console.group' }], { groupStart: true }); groupLv++; return null; });
+      wrap('groupCollapsed', 'log', function () { var r = fmt(arguments); log('log', r.length ? r : [{ t: 'str', v: 'console.group' }], { groupStart: true }); groupLv++; return null; });
+      wrap('groupEnd', 'log', function () { if (groupLv > 0) groupLv--; return null; });
+      wrap('count', 'log', function (l) { l = l === undefined ? 'default' : String(l); counts[l] = (counts[l] || 0) + 1; return [{ t: 'str', v: l + ': ' + counts[l] }]; });
+      wrap('countReset', 'log', function (l) { counts[l === undefined ? 'default' : String(l)] = 0; return null; });
+      wrap('time', 'log', function (l) { timers[l === undefined ? 'default' : String(l)] = performance.now(); return null; });
+      wrap('timeLog', 'log', function (l) { l = l === undefined ? 'default' : String(l); return timers[l] == null ? null : [{ t: 'str', v: l + ': ' + (performance.now() - timers[l]).toFixed(3) + ' ms' }]; });
+      wrap('timeEnd', 'log', function (l) { l = l === undefined ? 'default' : String(l); if (timers[l] == null) return null; var ms = performance.now() - timers[l]; delete timers[l]; return [{ t: 'str', v: l + ': ' + ms.toFixed(3) + ' ms' }]; });
+    } catch (e) { /* console を差し替えられない */ }
+    window.addEventListener('error', function (e) {
+      var tg = e.target;
+      if (tg && tg !== window && tg.nodeType === 1) { var u = tg.src || tg.href || ''; if (u) log('error', [{ t: 'str', v: '読み込めませんでした: <' + tg.nodeName.toLowerCase() + '> ' + u }]); return; }
+      log('error', [{ t: 'str', v: 'Uncaught ' }].concat(e.error != null ? [ser(e.error)] : [{ t: 'str', v: String(e.message || 'エラー') }]), { src: e.filename ? e.filename + ':' + e.lineno + ':' + e.colno : '' });
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) { log('error', [{ t: 'str', v: 'Uncaught (in promise) ' }, ser(e.reason)]); });
+    // F12・Ctrl+Shift+I・Ctrl+Shift+J（ページにフォーカスがあるときも開けるように）
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'F12' || ((e.ctrlKey || e.metaKey) && e.shiftKey && /^[ijc]$/i.test(e.key))) { e.preventDefault(); send({ type: 'key', key: e.key === 'F12' ? 'f12' : e.key.toLowerCase() }); }
+    }, true);
+    // DOM の木（要素の数は 3000 まで）
+    function tree(n, depth, st) {
+      if (st.n++ > 3000) { st.cut = true; return null; }
+      if (n.nodeType === 3) { var t = n.nodeValue; if (!t.trim()) return null; return { k: 3, v: short(t.trim(), 300) }; }
+      if (n.nodeType === 8) return { k: 8, v: short(n.nodeValue.trim(), 200) };
+      if (n.nodeType !== 1) return null;
+      if (n.hasAttribute && n.hasAttribute('data-hbrowser')) return null;
+      var o = { k: 1, i: domRefs.push(n) - 1, tag: n.nodeName.toLowerCase(), a: [], c: [] };
+      for (var i = 0; i < n.attributes.length; i++) o.a.push([n.attributes[i].name, short(n.attributes[i].value, 300)]);
+      if (depth < 60) for (var j = 0; j < n.childNodes.length; j++) { var c = tree(n.childNodes[j], depth + 1, st); if (c) o.c.push(c); }
+      return o;
+    }
+    var hl = null;
+    function highlight(n) {
+      if (!hl) { hl = document.createElement('div'); hl.setAttribute('data-hbrowser', ''); hl.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;background:rgba(111,168,220,.35);outline:1px solid #1c71d8;box-sizing:border-box'; var lb = document.createElement('span'); lb.style.cssText = 'position:absolute;left:0;top:-20px;font:11px/18px monospace;background:#1d2733;color:#fff;padding:0 5px;border-radius:3px;white-space:nowrap'; hl.appendChild(lb); }
+      if (!n || !n.getBoundingClientRect) { if (hl.parentNode) hl.parentNode.removeChild(hl); return; }
+      var r = n.getBoundingClientRect();
+      hl.style.left = r.left + 'px'; hl.style.top = r.top + 'px'; hl.style.width = r.width + 'px'; hl.style.height = r.height + 'px';
+      hl.firstChild.textContent = nodeLabel(n) + '  ' + Math.round(r.width) + ' × ' + Math.round(r.height);
+      hl.firstChild.style.top = r.top < 22 ? (r.height + 2) + 'px' : '-20px';
+      (document.body || document.documentElement).appendChild(hl);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { send({ type: 'ready' }); }); else setTimeout(function () { send({ type: 'ready' }); }, 0);
+    window.addEventListener('message', function (e) {
+      var d = e.data; if (!d || e.source !== parent || !d.hbDev) return;
+      var q = d.hbDev, reply = function (m) { m.id = q.id; send(m); };
+      if (q.op === 'eval') {
+        var code = String(q.code || ''), r;
+        try {
+          try { r = (0, eval)(/^\s*\{[\s\S]*\}\s*$/.test(code) ? '(' + code + ')' : code); } catch (e1) { if (e1 instanceof SyntaxError && /^\s*\{/.test(code)) r = (0, eval)(code); else throw e1; }
+        } catch (err) { reply({ type: 'result', ok: false, value: ser(err) }); return; }
+        window.$_ = r;
+        if (r && typeof r.then === 'function' && q.await !== false) {
+          r.then(function (x) { reply({ type: 'result', ok: true, promise: 'fulfilled', value: ser(x) }); }, function (x) { reply({ type: 'result', ok: false, promise: 'rejected', value: ser(x) }); });
+          return;
+        }
+        reply({ type: 'result', ok: true, value: ser(r) });
+      } else if (q.op === 'props') reply({ type: 'props', props: props(refs[q.ref]) });
+      else if (q.op === 'dom') { domRefs = []; var st = { n: 0, cut: false }; reply({ type: 'dom', tree: tree(document.documentElement, 0, st), cut: st.cut, url: location.href, title: document.title }); }
+      else if (q.op === 'hl') highlight(domRefs[q.i]);
+      else if (q.op === 'hlOff') highlight(null);
+      else if (q.op === 'reveal') { var n = domRefs[q.i]; if (n && n.scrollIntoView) { n.scrollIntoView({ block: 'center', behavior: 'smooth' }); setTimeout(function () { highlight(n); }, 350); } }
+      else if (q.op === 'inspect') { var x = refs[q.ref]; window.$0 = x; reply({ type: 'result', ok: true, value: ser(x) }); }
+    });
+  }
   function wvAgent() {
     var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     // 7.4.3: リンクやフォームを、ページ自身が処理したとき（preventDefault を呼んだとき。React Router の <Link> など）は横取りしない。
@@ -2268,6 +2435,29 @@
     const emit = (name, ...a) => { const f = o['on' + name]; if (typeof f === 'function') { try { return f.apply(wv, a); } catch (e) { console.error(e); } } };
     const status = t => emit('status', t || '');
     const setTitle = t => { wv.title = t || ''; emit('title', wv.title); };
+    // ---- 開発者ツール（9.3）: ページの中の wvDev とのやりとり。console などは ondev、通信は onnet で知らせる
+    let devSeq = 0;
+    const devWait = new Map();
+    const devIn = m => {
+      if (m.id != null && devWait.has(m.id)) { const w = devWait.get(m.id); devWait.delete(m.id); clearTimeout(w.tm); w.res(m); return; }
+      emit('dev', m);
+    };
+    // ページが変わったら、返事を待っているものはあきらめる
+    const devFail = () => { devWait.forEach(w => { clearTimeout(w.tm); w.rej(new Error('ページが変わりました')); }); devWait.clear(); };
+    const devCall = (msg, ms) => new Promise((res, rej) => {
+      if (!wv.devReady || !wv.frame || !wv.frame.contentWindow) return rej(new Error('このページでは開発者ツールを使えません（直接モードのページなど）'));
+      const id = ++devSeq;
+      devWait.set(id, { res: res, rej: rej, tm: setTimeout(() => { devWait.delete(id); rej(new Error('ページから返事がありません')); }, ms || 8000) });
+      wv.frame.contentWindow.postMessage({ hbDev: Object.assign({ id: id }, msg) }, '*');
+    });
+    wv.dev = {
+      eval: code => devCall({ op: 'eval', code: String(code) }, 30000),
+      props: ref => devCall({ op: 'props', ref: ref }),
+      dom: () => devCall({ op: 'dom' }, 15000),
+      highlight: i => { if (wv.devReady && wv.frame && wv.frame.contentWindow) wv.frame.contentWindow.postMessage({ hbDev: i == null ? { op: 'hlOff' } : { op: 'hl', i: i } }, '*'); },
+      reveal: i => { if (wv.devReady && wv.frame && wv.frame.contentWindow) wv.frame.contentWindow.postMessage({ hbDev: { op: 'reveal', i: i } }, '*'); }
+    };
+    const netLog = e => emit('net', Object.assign({ at: Date.now() }, e));
     wv.resolve = function (u) {
       u = String(u || '').trim();
       if (!u) return 'about:blank';
@@ -2278,7 +2468,7 @@
       return 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(u);
     };
     const mkFrame = (sandbox, url, proxy) => {
-      el.textContent = '';
+      el.textContent = ''; wv.devReady = false; devFail();
       capsOff();
       const allow = url && /^https?:/i.test(url) ? allowAttr(originOf(url), proxy) : '';
       const f = wv.frame = h('iframe', { sandbox: sandbox, title: o.label || 'ページ', referrerpolicy: 'no-referrer', allow: allow || null });
@@ -2286,7 +2476,7 @@
       return f;
     };
     const page = (title, lines, actions) => {
-      wv.frame = null; el.textContent = ''; capsOff();
+      wv.frame = null; el.textContent = ''; capsOff(); wv.devReady = false; devFail();
       el.append(h('div', { class: 'hb-page' }, h('h1', null, title), (lines || []).map(l => h('p', null, l)), h('div', { class: 'hb-marks' }, actions || [])));
     };
     // サイトごとの localStorage と cookie（プロキシモードのページ用）
@@ -2506,7 +2696,7 @@
       // document.cookie に見せるもの: ページが書いたもの + サーバーの cookie（HttpOnly でないもの。サーバーのほうを優先）
       const ck = Object.assign({}, st.cookies); if (base) jarFor(base, false).forEach(c => { ck[c.name] = c.value; });
       const C = { url: base || '', local: st.local, cookies: ck, perms: base && /^https?:/i.test(base) ? wv.perms.all(og) : {} };
-      const js = s => '<scr' + 'ipt>' + s.replace(/<\//g, '<\\/') + '</scr' + 'ipt>';
+      const js = s => '<scr' + 'ipt data-hbrowser>' + s.replace(/<\//g, '<\\/') + '</scr' + 'ipt>';
       let pre = '';
       doc = String(doc).replace(/<(script|link)\b[^>]*>/gi, tag => tag.replace(/\s(integrity|crossorigin)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]*))?/gi, ''));
       // ES モジュールは CORS が要るので、パスにそのまま URL を付けるプロキシ（{rawurl}）があればそれを通す（相対 import もそのまま解決できる）
@@ -2516,12 +2706,13 @@
         doc = doc.replace(/<script\b[^>]*\btype\s*=\s*["']?module["']?[^>]*>/gi, tag => tag.replace(/\bsrc\s*=\s*(["'])(.*?)\1/i, (x, q, src) => { try { return 'src=' + q + px + new URL(src.replace(/&amp;/g, '&'), base).href + q; } catch (e) { return x; } }));
         if (!/<script[^>]*type\s*=\s*["']?importmap/i.test(doc)) pre = '<script type="importmap">' + JSON.stringify({ imports: { [og + '/']: px + og + '/' } }).replace(/</g, '\\u003c') + '</scr' + 'ipt>';
       }
-      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvAgent) + ')();');
+      wv.devReady = true; // 開発者ツールが使えるページ（9.3）
+      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + js('(' + String(wvDev) + ')();') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvAgent) + ')();');
       doc = doc.replace(/<meta[^>]+http-equiv\s*=\s*["']?(content-security-policy|x-frame-options|refresh)[^>]*>/gi, '');
       return /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, x => x + inj) : inj + doc;
     };
     // 中身を直接見せる（アプリが作った要素）。HTML の文字列は html() で
-    wv.show = function (...nodes) { seq++; wv.frame = null; el.textContent = ''; el.append(...nodes); };
+    wv.show = function (...nodes) { seq++; wv.frame = null; wv.devReady = false; devFail(); el.textContent = ''; el.append(...nodes); };
     wv.html = function (doc, base) { seq++; wv.lastHtml = String(doc); mkFrame('allow-scripts allow-forms allow-modals', base, true).srcdoc = inject(doc, base); setTitle(''); };
     wv.post = function (data) { if (wv.frame && wv.frame.contentWindow) wv.frame.contentWindow.postMessage(data, '*'); };
     wv.load = async function (u, post) {
@@ -2557,6 +2748,7 @@
       }
       page('読み込み中…', [u]);
       status('プロキシ経由で取得しています…');
+      const t0 = performance.now();
       try {
         const r = post != null ? await OS.net.send(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: post, jar: cookieJar }) : await OS.net.get(u, { direct: false, jar: cookieJar });
         // 転送されたら（loader.to/en31/ → en.loader.to/4/ など）、最後の URL を基準にする（8.1.2。プロキシが教えてくれるときだけ）
@@ -2569,6 +2761,7 @@
         const type = (r.headers.get('content-type') || '').toLowerCase();
         const buf = await r.arrayBuffer();
         if (my !== seq || wv.destroyed) return;
+        netLog({ kind: 'document', method: post != null ? 'POST' : 'GET', url: u, status: r.status, type: type, size: buf.byteLength, ms: performance.now() - t0 });
         if (/^(image|audio|video)\//.test(type)) {
           const c = await OS.net.blobToContent(new Blob([buf], { type: type }), 'x.bin');
           wv.show(h('div', { class: 'hb-page' }, h(type.startsWith('image') ? 'img' : type.startsWith('audio') ? 'audio' : 'video', { src: c.content, controls: true, style: 'max-width:100%' })));
@@ -2586,6 +2779,7 @@
       } catch (e) {
         if (my !== seq || wv.destroyed) return;
         status('');
+        netLog({ kind: 'document', method: post != null ? 'POST' : 'GET', url: u, error: e.message, ms: performance.now() - t0 });
         if (emit('error', e, u) === true) return; // アプリが自分で表示した
         page('ページを取得できませんでした', [u, e.message, 'プロキシは外部の無料サービスです。止まっている場合は、設定 → ネットワーク で別のプロキシに変更できます。'],
           [h('button', { class: 'btn', type: 'button', onclick: () => wv.reload() }, '再試行')]);
@@ -2605,6 +2799,7 @@
       if (!wv.frame || e.source !== wv.frame.contentWindow || !e.data) return;
       const d = e.data;
       if (d.hbrowser !== 1) { emit('message', d); return; }
+      if (d.dev && typeof d.dev === 'object') { devIn(d.dev); return; }
       if (d.fetch && typeof d.fetch === 'object') { proxyFetch(d.fetch, e.source); return; }
       if (d.rpc && typeof d.rpc === 'object') { rpc(d.rpc, e.source); return; }
       if (d.rtc && typeof d.rtc === 'object') { const r = caps.rtc[d.rtc.sid]; if (!r) return; if (d.rtc.answer) r.pc.setRemoteDescription(d.rtc.answer).catch(() => {}); if (typeof d.rtc.stop === 'number' && r.tracks[d.rtc.stop]) { r.tracks[d.rtc.stop].stop(); if (++r.stopped >= r.tracks.length) { r.pc.close(); delete caps.rtc[d.rtc.sid]; } } return; }
@@ -2629,15 +2824,18 @@
       if (!f || typeof f.url !== 'string' || !/^https?:/i.test(f.url)) return reply({ hbrowserFetch: f && f.id, error: 'http(s) 以外には接続できません' });
       while (fetching >= PROXY_FETCH_MAX) await new Promise(r => setTimeout(r, 100));
       fetching++;
+      const t0 = performance.now(), m0 = String(f.method || 'GET').toUpperCase();
       try {
-        const m = String(f.method || 'GET').toUpperCase(), hd = {};
+        const m = m0, hd = {};
         Object.keys(f.headers || {}).forEach(k => { if (/^(content-type|accept|accept-language)$/i.test(k)) hd[k] = String(f.headers[k]); });
         // cookie は、cookie を運べるプロキシがあるときだけ送る（そのサイトの cookie だけ。8.0.2）
         const r = m === 'GET' || m === 'HEAD' ? await OS.net.get(f.url, { any: true, timeout: 20000, jar: cookieJar }) : await OS.net.send(f.url, { method: m, headers: hd, body: f.body, jar: cookieJar });
         const out = {}; r.headers.forEach((v, k) => { if (!/^(set-cookie|content-encoding|content-length|transfer-encoding)$/i.test(k)) out[k] = v; });
         const body = m === 'HEAD' ? null : await r.arrayBuffer();
+        const size = body ? body.byteLength : 0; // reply で body を渡すと、こちらでは長さが 0 になるので先に
         reply({ hbrowserFetch: f.id, status: r.status, statusText: r.statusText || '', headers: out, body: body });
-      } catch (e) { reply({ hbrowserFetch: f.id, error: e.message }); }
+        netLog({ kind: 'fetch', method: m, url: f.url, status: r.status, type: out['content-type'] || '', size: size, ms: performance.now() - t0 });
+      } catch (e) { reply({ hbrowserFetch: f.id, error: e.message }); netLog({ kind: 'fetch', method: m0, url: f.url, error: e.message, ms: performance.now() - t0 }); }
       finally { fetching--; }
     };
     window.addEventListener('message', onMsg);

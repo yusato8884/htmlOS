@@ -4,7 +4,8 @@
    プロキシモード: CORSプロキシ経由でHTMLを取得して表示（埋め込み拒否のサイトも読める。スクリプトの多いサイトは崩れる）
    IWA モード（Nightly・試験中）: htmlOS Shell（IWA）の中では、http(s) のページを外枠の Controlled Frame に任せて
    このウインドウの上に重ねて表示する（プロキシなしで、埋め込みを拒否するサイトも表示できる。OS.iwa）
-   ダウンロードは hFS の ~/Downloads に保存します。 */
+   ダウンロードは hFS の ~/Downloads に保存します。
+   開発者ツール（9.3。F12）: コンソール・要素・ネットワーク。プロキシモードのページと hFS の HTML で使える（ページの中の wvDev とやりとりする） */
 (function () {
   const OS = window.OS, h = OS.h, path = OS.path, ui = OS.ui;
   const DEFAULT_MARKS = [
@@ -61,6 +62,8 @@
         // ページの alert()（8.1.2）。続けて出されたら順番に
         onalert: (text, og) => { alerts = alerts.then(() => ui.modal({ parent: win, title: (og ? og.replace(/^https?:\/\//, '') : 'このページ') + ' からのメッセージ', width: 440, body: [h('p', { class: 'modal-msg hb-alert-msg' }, text)], buttons: [{ label: 'OK', primary: true, value: true }] })).catch(() => {}); },
         onstatus: t => { status.textContent = t; },
+        ondev: m => dev.onPage(m), // 開発者ツール（9.3）
+        onnet: e => dev.onNet(e),
         onnavigate: u => go(u),
         ondownload: u => download(u),
         onerror: (e, u) => {
@@ -74,11 +77,12 @@
       const tb = (icon, title, fn) => h('button', { class: 'tbtn', type: 'button', title: title, 'aria-label': title, onclick: fn }, OS.icon(icon, 16));
       const bBack = tb('back', '戻る', () => { if (hi > 0) go(hist[--hi], false); });
       const bFwd = tb('fwd', '進む', () => { if (hi < hist.length - 1) go(hist[++hi], false); });
+      const bDev = h('button', { class: 'tbtn hb-devbtn', type: 'button', title: '開発者ツール（F12）', 'aria-label': '開発者ツール', 'aria-pressed': 'false', onclick: () => dev.toggle() }, OS.icon('devtools', 16), h('i', { class: 'hb-devbadge', hidden: true }));
       const bProxy = h('button', { class: 'tbtn', type: 'button', title: 'プロキシモード: 埋め込みを拒否するサイトをCORSプロキシ経由で表示します', onclick: () => setProxy(!cfg.proxy) }, OS.icon('shield', 16), 'プロキシ');
       win.body.append(
         h('form', { class: 'toolbar', onsubmit: e => { e.preventDefault(); go(url.value); } },
           bBack, bFwd, tb('reload', '再読み込み', () => go(cur, false)), tb('home', 'ホーム', () => go('about:home')),
-          h('span', { class: 'grow' }, url), bProxy,
+          h('span', { class: 'grow' }, url), bProxy, bDev,
           h('button', { class: 'tbtn', type: 'button', title: 'ブックマーク', 'aria-label': 'ブックマーク', onclick: e => OS.htui.menu(e.currentTarget, [
             { label: 'このページをブックマーク', icon: 'star', act: addMark },
             { label: 'hBrowser のホーム（ブックマーク一覧）', icon: 'home', act: () => go('about:hbrowser') },
@@ -100,7 +104,14 @@
       wv.el.before(ddgHint);
       wv.el.before(permBar);
       const isDdg = u => { try { return /(^|\.)duckduckgo\.com$/.test(new URL(u).hostname); } catch (e) { return false; } };
-      win.body.append(h('div', { class: 'statusbar' }, status));
+      const dev = devtools();
+      win.body.append(dev.el, h('div', { class: 'statusbar' }, status));
+      // F12・Ctrl+Shift+I（要素）・Ctrl+Shift+J（コンソール）。ページの中で押したときは、ページから知らせてくる
+      win.el.addEventListener('keydown', e => {
+        const k = e.key === 'F12' ? 'f12' : (e.ctrlKey || e.metaKey) && e.shiftKey && /^[ijc]$/i.test(e.key) ? e.key.toLowerCase() : null;
+        if (!k) return;
+        e.preventDefault(); e.stopPropagation(); dev.key(k);
+      });
 
       // ---- IWA モード（htmlOS Shell の中だけ）
       const iwaOn = () => !!(OS.iwa && OS.iwa.available);
@@ -147,6 +158,7 @@
         u = !u || u === 'about:home' ? 'about:home' : u === 'about:hbrowser' ? u : wv.resolve(u);
         if (push !== false) { hist.splice(hi + 1); hist.push(u); hi = hist.length - 1; }
         permClear();
+        dev.navigated(u);
         cur = u; url.value = u === 'about:home' || u === 'about:hbrowser' ? '' : u;
         paint(); status.textContent = '';
         homeTry = false;
@@ -283,6 +295,239 @@
           fsx.write(dest, c.content, { bin: c.bin });
           status.textContent = ''; OS.notify({ app: 'hBrowser', icon: 'download', title: 'ダウンロードが完了しました', body: dest });
         } catch (e) { status.textContent = ''; ui.alert('ダウンロードできませんでした。\n' + e.message); }
+      }
+
+      // ======================================================== 開発者ツール（9.3）
+      //   コンソール（ページの console・エラー、式の評価）・要素（DOM の木。乗せるとページで光る）・ネットワーク（ページ本体と fetch / XHR）
+      //   プロキシモードのページ・hFS の HTML で使える。直接モードのページは別のサイトなので、中を調べられない
+      function devtools() {
+        const D = { open: false, tab: 'console', logs: [], net: [], keep: false, errors: 0, warns: 0, filter: 'all', q: '' };
+        const el = h('div', { class: 'hb-dev', hidden: true, role: 'region', 'aria-label': '開発者ツール' });
+        const grip = h('div', { class: 'hb-dev-grip', title: 'ドラッグで高さを変える', 'aria-hidden': 'true' });
+        const tabs = {}, panes = {};
+        const tabBar = h('div', { class: 'hb-dev-tabs', role: 'tablist' });
+        [['console', 'コンソール'], ['elements', '要素'], ['network', 'ネットワーク']].forEach(([k, label]) => {
+          tabs[k] = h('button', { class: 'hb-dev-tab', type: 'button', role: 'tab', onclick: () => show(k) }, label);
+          tabBar.append(tabs[k]);
+        });
+        tabBar.append(h('span', { class: 'grow' }),
+          h('button', { class: 'tbtn', type: 'button', title: '閉じる（F12）', 'aria-label': '開発者ツールを閉じる', onclick: () => D.toggle(false) }, OS.icon('x', 14)));
+        // ---- コンソール
+        const list = h('div', { class: 'hb-con-list', role: 'log', 'aria-live': 'polite' });
+        const inp = h('textarea', { class: 'hb-con-in', rows: 1, spellcheck: 'false', id: 'hb-con-' + win.pid, 'aria-label': 'JavaScript を入力（Enter で実行、Shift+Enter で改行）', placeholder: 'JavaScript を入力して Enter（Shift+Enter で改行）' });
+        const fSel = h('select', { class: 'sel small', 'aria-label': '表示するレベル', id: 'hb-con-lv-' + win.pid }, h('option', { value: 'all' }, 'すべて'), h('option', { value: 'error' }, 'エラー'), h('option', { value: 'warn' }, '警告'), h('option', { value: 'info' }, 'ログ・情報'), h('option', { value: 'debug' }, 'デバッグ'));
+        const fq = h('input', { class: 'inp small', type: 'search', placeholder: 'フィルタ', 'aria-label': 'ログを絞り込む', id: 'hb-con-q-' + win.pid });
+        const keepCb = h('input', { type: 'checkbox', id: 'hb-con-keep-' + win.pid });
+        const counts = h('span', { class: 'hb-con-counts' });
+        const note = h('div', { class: 'hb-dev-note', hidden: true });
+        panes.console = h('div', { class: 'hb-dev-pane hb-con' },
+          h('div', { class: 'hb-dev-bar' },
+            h('button', { class: 'tbtn', type: 'button', title: 'コンソールを消す', 'aria-label': 'コンソールを消す', onclick: () => clear() }, OS.icon('ban', 15)),
+            fSel, fq, h('label', { class: 'hb-dev-chk', for: keepCb.id }, keepCb, 'ページを移っても残す'), h('span', { class: 'grow' }), counts),
+          note, list,
+          h('div', { class: 'hb-con-inrow' }, h('span', { class: 'hb-con-prompt', 'aria-hidden': 'true' }, '›'), inp));
+        fSel.addEventListener('change', () => { D.filter = fSel.value; repaint(); });
+        fq.addEventListener('input', () => { D.q = fq.value.toLowerCase(); repaint(); });
+        keepCb.addEventListener('change', () => { D.keep = keepCb.checked; });
+        // 値の表示。オブジェクトは開いたときに中身を取りにいく
+        const css = c => String(c || '').split(';').map(x => x.trim()).filter(x => /^(color|background(-color)?|font-(weight|style|size)|padding|margin|border(-radius)?|text-decoration|text-shadow)\s*:/i.test(x) && !/url\s*\(|expression/i.test(x)).join(';');
+        function val(v, top) {
+          if (!v) return h('span', null, '');
+          switch (v.t) {
+            case 'str': return top ? h('span', { class: 'hb-v-txt', style: v.css ? css(v.css) : null }, v.v) : h('span', { class: 'hb-v-str' }, JSON.stringify(v.v));
+            case 'num': return h('span', { class: 'hb-v-num' }, v.v);
+            case 'bool': return h('span', { class: 'hb-v-bool' }, v.v);
+            case 'null': return h('span', { class: 'hb-v-nil' }, 'null');
+            case 'undef': return h('span', { class: 'hb-v-nil' }, 'undefined');
+            case 'sym': return h('span', { class: 'hb-v-sym' }, v.v);
+            case 'fn': return expandable(v, h('span', { class: 'hb-v-fn' }, v.v), v.src ? () => [h('pre', { class: 'hb-v-src' }, v.src)] : null);
+            case 'err': return expandable(v, h('span', { class: 'hb-v-err' }, v.v), () => [h('pre', { class: 'hb-v-stack' }, v.stack || '')]);
+            case 'el': return expandable(v, h('span', { class: 'hb-v-el' }, v.v));
+            default: return expandable(v, h('span', { class: 'hb-v-obj' }, v.v));
+          }
+        }
+        // ▸ を押すと開く（中身はページから取る）
+        function expandable(v, label, local) {
+          const box = h('span', { class: 'hb-v-x' }), kids = h('div', { class: 'hb-v-kids', hidden: true });
+          let loaded = false;
+          const tw = h('button', { class: 'hb-v-tw', type: 'button', 'aria-expanded': 'false', 'aria-label': '開く' }, '▸');
+          const toggle = async () => {
+            const on = kids.hidden; kids.hidden = !on; tw.textContent = on ? '▾' : '▸'; tw.setAttribute('aria-expanded', String(on));
+            if (!on || loaded) return;
+            loaded = true;
+            if (local) { kids.append(...local()); if (v.id == null) return; }
+            if (v.id == null) return;
+            try {
+              const r = await wv.dev.props(v.id);
+              if (!r.props.length) kids.append(h('div', { class: 'hb-v-row hb-v-nil' }, '（プロパティなし）'));
+              r.props.forEach(([k, x]) => kids.append(h('div', { class: 'hb-v-row' }, h('span', { class: 'hb-v-key' }, k), ': ', val(x))));
+              if (r.props.length >= 300) kids.append(h('div', { class: 'hb-v-row hb-v-nil' }, '…（300 個まで）'));
+            } catch (e) { kids.append(h('div', { class: 'hb-v-row hb-v-nil' }, e.message)); }
+          };
+          tw.addEventListener('click', toggle);
+          label.addEventListener('click', toggle);
+          box.append(tw, label, kids);
+          return box;
+        }
+        const LV = { error: 'error', warn: 'warn', info: 'info', log: 'info', debug: 'debug', input: 'input', result: 'result' };
+        const ICON = { error: '✕', warn: '⚠', info: '', debug: '', input: '›', result: '‹' };
+        function rowOf(e) {
+          const r = h('div', { class: 'hb-con-row lv-' + e.level + (e.groupStart ? ' grp' : ''), style: e.group ? 'padding-left:' + (8 + e.group * 14) + 'px' : null });
+          r.append(h('span', { class: 'hb-con-ic', 'aria-hidden': 'true' }, ICON[e.level] || ''));
+          const body = h('div', { class: 'hb-con-body' });
+          if (e.text != null) body.append(h('span', { class: e.level === 'input' ? 'hb-v-code' : 'hb-v-txt' }, e.text));
+          (e.args || []).forEach((a, i) => { if (i) body.append(' '); body.append(val(a, e.level !== 'result')); });
+          if (e.stack) body.append(h('pre', { class: 'hb-v-stack' }, e.stack));
+          r.append(body);
+          if (e.n > 1) r.append(h('span', { class: 'hb-con-n' }, String(e.n)));
+          if (e.src) r.append(h('span', { class: 'hb-con-src', title: e.src }, e.src.replace(/^.*\//, '')));
+          e.row = r;
+          return r;
+        }
+        const textOf = e => (e.text || '') + ' ' + (e.args || []).map(a => a.v || a.t).join(' ');
+        const visible = e => (D.filter === 'all' || e.level === 'input' || e.level === 'result' || (D.filter === 'info' ? e.level === 'info' || e.level === 'log' : e.level === D.filter)) && (!D.q || textOf(e).toLowerCase().includes(D.q));
+        function add(e) {
+          e.level = LV[e.level] || 'info';
+          const last = D.logs[D.logs.length - 1];
+          // 同じものが続いたら回数だけ増やす
+          if (last && last.level === e.level && e.level !== 'input' && e.level !== 'result' && !e.stack && JSON.stringify(last.args) === JSON.stringify(e.args) && last.text === e.text && last.group === e.group) {
+            last.n = (last.n || 1) + 1;
+            if (last.row && last.row.isConnected) { const n = last.row.querySelector('.hb-con-n'); if (n) n.textContent = last.n; else last.row.append(h('span', { class: 'hb-con-n' }, String(last.n))); }
+            return;
+          }
+          D.logs.push(e);
+          if (e.level === 'error') D.errors++; else if (e.level === 'warn') D.warns++;
+          if (D.logs.length > 2000) { const x = D.logs.shift(); if (x.row) x.row.remove(); }
+          if (D.open && D.tab === 'console' && visible(e)) { const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 30; list.append(rowOf(e)); if (atEnd) list.scrollTop = list.scrollHeight; }
+          paintCounts();
+        }
+        function repaint() { list.textContent = ''; D.logs.filter(visible).forEach(e => list.append(rowOf(e))); list.scrollTop = list.scrollHeight; }
+        function paintCounts() {
+          counts.textContent = (D.errors ? '✕ ' + D.errors + '　' : '') + (D.warns ? '⚠ ' + D.warns : '');
+          tabs.console.textContent = 'コンソール' + (D.errors ? '（' + D.errors + '）' : '');
+          const b = bDev.querySelector('.hb-devbadge'); b.hidden = !D.errors || D.open; b.textContent = D.errors > 99 ? '99+' : String(D.errors);
+        }
+        function clear(msg) { D.logs = []; D.errors = 0; D.warns = 0; list.textContent = ''; if (msg) add({ level: 'debug', text: msg }); paintCounts(); }
+        function availNote() {
+          const ok = wv.devReady;
+          note.hidden = ok;
+          note.textContent = ok ? '' : iwaOn() ? 'IWA モードのページは調べられません。' : !cfg.proxy && /^https?:/i.test(cur) ? '直接モードのページは別のサイトなので、中を調べられません。ツールバーの「プロキシ」をオンにすると使えます。' : 'このページ（hBrowser のホームなど）は調べられません。';
+          inp.disabled = !ok;
+        }
+        // 実行
+        const hist = []; let hiPos = 0;
+        async function run(code) {
+          if (!code.trim()) return;
+          hist.push(code); if (hist.length > 100) hist.shift(); hiPos = hist.length;
+          add({ level: 'input', text: code });
+          try {
+            const r = await wv.dev.eval(code);
+            add({ level: r.ok ? 'result' : 'error', args: [r.value], text: r.promise ? 'Promise {<' + r.promise + '>}: ' : r.ok ? null : 'Uncaught ' });
+          } catch (e) { add({ level: 'error', text: e.message }); }
+        }
+        inp.addEventListener('keydown', e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const c = inp.value; inp.value = ''; fit(); run(c); return; }
+          const one = !inp.value.includes('\n');
+          if (e.key === 'ArrowUp' && one && hiPos > 0) { e.preventDefault(); inp.value = hist[--hiPos]; fit(); }
+          else if (e.key === 'ArrowDown' && one && hiPos < hist.length) { e.preventDefault(); hiPos++; inp.value = hist[hiPos] || ''; fit(); }
+          else if (e.key === 'l' && e.ctrlKey) { e.preventDefault(); clear(); }
+        });
+        const fit = () => { inp.style.height = 'auto'; inp.style.height = Math.min(120, inp.scrollHeight) + 'px'; };
+        inp.addEventListener('input', fit);
+        // ---- 要素
+        const tree = h('div', { class: 'hb-el-tree', role: 'tree' });
+        const elInfo = h('span', { class: 'hb-dev-dim' });
+        panes.elements = h('div', { class: 'hb-dev-pane hb-el' },
+          h('div', { class: 'hb-dev-bar' }, h('button', { class: 'btn small', type: 'button', onclick: () => loadDom() }, OS.icon('reload', 14), '読み込み直す'), elInfo),
+          tree);
+        tree.addEventListener('mouseleave', () => wv.dev.highlight(null));
+        function nodeEl(n, depth) {
+          if (n.k === 3) return h('div', { class: 'hb-el-text' }, '"' + n.v + '"');
+          if (n.k === 8) return h('div', { class: 'hb-el-cmt' }, '<!-- ' + n.v + ' -->');
+          const open = h('span', { class: 'hb-el-tag' }, '<', h('b', null, n.tag), n.a.map(([k, v]) => [' ', h('span', { class: 'hb-el-an' }, k), v !== '' ? ['=', h('span', { class: 'hb-el-av' }, '"' + v + '"')] : null]), '>');
+          const close = h('span', { class: 'hb-el-tag' }, '</', h('b', null, n.tag), '>');
+          const hover = el => { el.addEventListener('mouseenter', () => wv.dev.highlight(n.i)); el.addEventListener('click', ev => { if (ev.target.closest('summary') && ev.detail === 2) wv.dev.reveal(n.i); }); };
+          const onlyText = n.c.length === 1 && n.c[0].k === 3 && n.c[0].v.length < 80;
+          if (!n.c.length || onlyText) { const r = h('div', { class: 'hb-el-leaf', role: 'treeitem' }, open, onlyText ? h('span', { class: 'hb-el-txt' }, n.c[0].v) : null, /^(br|img|input|meta|link|hr|source|wbr|area|base|col|embed|track)$/.test(n.tag) ? null : close); hover(r); return r; }
+          const d = h('details', { class: 'hb-el-node', role: 'treeitem', open: depth < 2 || n.tag === 'body' && depth < 3 }, h('summary', null, open), h('div', { class: 'hb-el-kids' }, n.c.map(c => nodeEl(c, depth + 1))), h('div', { class: 'hb-el-end' }, close));
+          hover(d.firstChild);
+          return d;
+        }
+        async function loadDom() {
+          tree.textContent = ''; elInfo.textContent = '読み込んでいます…';
+          if (!wv.devReady) { elInfo.textContent = ''; tree.append(h('p', { class: 'hb-dev-note' }, note.textContent || 'このページは調べられません。')); return; }
+          try {
+            const r = await wv.dev.dom();
+            elInfo.textContent = '要素に乗せるとページで光ります。ダブルクリックでその場所まで動かします。' + (r.cut ? '（大きいので、途中まで）' : '');
+            if (r.tree) tree.append(nodeEl(r.tree, 0));
+          } catch (e) { elInfo.textContent = e.message; }
+        }
+        // ---- ネットワーク
+        const nbody = h('tbody');
+        const nsum = h('span', { class: 'hb-dev-dim' });
+        panes.network = h('div', { class: 'hb-dev-pane hb-net' },
+          h('div', { class: 'hb-dev-bar' }, h('button', { class: 'tbtn', type: 'button', title: '一覧を消す', 'aria-label': 'ネットワークの一覧を消す', onclick: () => { D.net = []; paintNet(); } }, OS.icon('ban', 15)), nsum),
+          h('div', { class: 'hb-net-wrap' }, h('table', { class: 'hb-net-tbl' }, h('thead', null, h('tr', null, ['名前', '状態', '種類', 'メソッド', '大きさ', '時間'].map(x => h('th', null, x)))), nbody)));
+        const fmtSize = n => n == null ? '—' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+        function netRow(e) {
+          let name = e.url; try { const U = new URL(e.url); name = (U.pathname.split('/').filter(Boolean).pop() || U.hostname) + U.search; } catch (x) { /* そのまま */ }
+          const bad = e.error || e.status >= 400;
+          return h('tr', { class: bad ? 'bad' : null, title: e.url + (e.error ? '\n' + e.error : '') },
+            h('td', { class: 'nm' }, name), h('td', null, e.error ? '失敗' : String(e.status)), h('td', null, e.kind + (e.type ? ' · ' + e.type.split(';')[0] : '')),
+            h('td', null, e.method), h('td', { class: 'num' }, fmtSize(e.size)), h('td', { class: 'num' }, Math.round(e.ms) + ' ms'));
+        }
+        function paintNet() {
+          nbody.textContent = '';
+          D.net.forEach(e => nbody.append(netRow(e)));
+          const tot = D.net.reduce((a, e) => a + (e.size || 0), 0);
+          nsum.textContent = D.net.length ? D.net.length + ' 件 ・ ' + fmtSize(tot) + '（ページ本体と、ページの fetch・XMLHttpRequest。画像などは含みません）' : 'プロキシモードのページで、ページ本体と fetch・XMLHttpRequest の通信が並びます。';
+        }
+        // ---- 開く・閉じる・高さ
+        el.append(grip, tabBar, panes.console, panes.elements, panes.network);
+        function show(k) {
+          D.tab = k;
+          Object.keys(tabs).forEach(x => { tabs[x].classList.toggle('on', x === k); tabs[x].setAttribute('aria-selected', String(x === k)); panes[x].hidden = x !== k; });
+          availNote();
+          if (k === 'console') { repaint(); setTimeout(() => inp.focus(), 0); }
+          else if (k === 'elements') loadDom();
+          else paintNet();
+        }
+        let hPx = 240;
+        try { hPx = Math.max(120, Math.min(900, +cfg.devH || 240)); } catch (e) { /* 既定 */ }
+        el.style.height = hPx + 'px';
+        grip.addEventListener('pointerdown', e => {
+          e.preventDefault(); grip.setPointerCapture(e.pointerId);
+          const y0 = e.clientY, h0 = el.offsetHeight, max = win.body.clientHeight - 120;
+          wv.el.style.pointerEvents = 'none';
+          const mv = ev => { el.style.height = Math.max(100, Math.min(max, h0 - (ev.clientY - y0))) + 'px'; };
+          const up = () => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); wv.el.style.pointerEvents = ''; cfg.devH = el.offsetHeight; saveCfg(); };
+          grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up);
+        });
+        D.el = el;
+        D.toggle = on => {
+          D.open = on == null ? !D.open : !!on;
+          el.hidden = !D.open; bDev.classList.toggle('on', D.open); bDev.setAttribute('aria-pressed', String(D.open));
+          if (D.open) show(D.tab); else wv.dev.highlight(null);
+          paintCounts();
+        };
+        D.key = k => { if (k === 'f12') D.toggle(); else { D.toggle(true); show(k === 'i' || k === 'c' ? 'elements' : 'console'); } };
+        D.onPage = m => {
+          if (m.type === 'log') add({ level: m.level, args: m.args, stack: m.stack, src: m.src, group: m.group, groupStart: m.groupStart });
+          else if (m.type === 'clear') clear('コンソールはページによって消されました');
+          else if (m.type === 'key') D.key(m.key);
+          else if (m.type === 'ready') D.loaded();
+        };
+        D.onNet = e => { D.net.push(e); if (D.net.length > 500) D.net.shift(); if (D.open && D.tab === 'network') paintNet(); };
+        // ほかのページへ移ったとき
+        D.navigated = u => {
+          if (!D.keep) { clear(); D.net = []; }
+          else add({ level: 'debug', text: u + ' に移動しました' });
+          if (D.open) { setTimeout(() => { availNote(); if (D.tab === 'network') paintNet(); else if (D.tab === 'elements') loadDom(); }, 50); }
+        };
+        // ページが読み終わったら、要素のタブなら読み直す
+        D.loaded = () => { if (D.open) { availNote(); if (D.tab === 'elements') loadDom(); } };
+        paintCounts();
+        return D;
       }
 
       win.onHibernate = () => ({ cur: cur, hist: hist.slice(-50), hi: Math.min(hi, 49) - Math.max(0, hist.length - 50) });
