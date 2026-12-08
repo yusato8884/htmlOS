@@ -228,7 +228,7 @@
               if (!(await ui.asRoot(n + ' を削除します。'))) return;
               try { OS.pkg.remove(n, 'root'); OS.hstore.forget(n); render(); } catch (e) { ui.alert(e.message); }
             } }, '削除'))));
-          pane.append(h('p', null, 'アプリは .htapp（ZIP）です。システムのアプリは /sys/apps、あとから入れたパッケージは /apps にあります。アプリのデータは ~/.htappdata/<アプリの ID>/ と /etc/htapp/<アプリの ID>/ です（削除しても残ります）。'), h('table', { class: 'tbl' }, h('tbody', null, broken, rows)));
+          pane.append(h('p', null, 'アプリは .htapp（ZIP）で、すべて /apps にあります（標準のアプリは org.htmlos.〜.htapp で、削除できません）。アプリのデータは ~/.htappdata/<アプリの ID>/ と /etc/htapp/<アプリの ID>/ です（削除しても残ります）。'), h('table', { class: 'tbl' }, h('tbody', null, broken, rows)));
         },
         add() {
           pane.append(

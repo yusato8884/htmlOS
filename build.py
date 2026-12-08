@@ -2,12 +2,12 @@
 """src/ 以下を1枚の index.html（インストールメディア兼ブートローダ）にまとめる。"""
 import base64, io, json, pathlib, re, sys, zipfile
 
-VERSION = '9.2.0'
+VERSION = '9.2.1'
 # コードネーム: htmlOS は恒星の名前（3.2 = Sirius、4.0 = Vega）。描画エンジン HTUi SDK は惑星の名前（/sys/htui.js の htui.sdk）
 CODENAME = 'Canopus'
 # ビルド番号: リリースごとに 1 つずつ増やす（3.1.0 = 22、3.2.0 = 23〜24、4.0.0 = 25、4.0.1 = 26、4.1.0 = 27）。
 # 3.1・3.2 はこのリポジトリの外で配ったので、コミット数ではなくここに書く
-BUILD = '82'
+BUILD = '83'
 root = pathlib.Path(__file__).parent
 src = root / 'src'
 blocks = []
@@ -37,6 +37,8 @@ def htapp(f, text):
     return buf.getvalue()
 
 
+sysapps = []
+IMODE = ('welcome', 'installer', 'about', 'terminal', 'hedit', 'hfile')  # htmlOS i（最小構成）で読み込むアプリ
 for f in sorted((src / 'sys').rglob('*')):
     if not f.is_file():
         continue
@@ -45,12 +47,16 @@ for f in sorted((src / 'sys').rglob('*')):
         sys.exit(f'{f}: "</script" を含めることはできません')
     rel = f.relative_to(src / 'sys').as_posix()
     if re.match(r'^apps/[^/]+\.js$', rel):
+        # 9.2: 標準のアプリも /apps/org.htmlos.<名前>.htapp に置く。読み込む順と htmlOS i で使うものは /sys/apps.json
+        name = re.sub(r'^\d+-', '', f.stem)
+        file = 'org.htmlos.' + name + '.htapp'
         b64 = base64.b64encode(htapp(f, text)).decode()
-        vpath = '/sys/' + rel[:-3] + '.htapp'
-        blocks.append(f'<script type="text/x-htmlos" data-path="{vpath}" data-bin="application/vnd.htmlos.htapp">\n{b64}</script>')
+        blocks.append(f'<script type="text/x-htmlos" data-path="/apps/{file}" data-bin="application/vnd.htmlos.htapp">\n{b64}</script>')
+        sysapps.append({'file': file, 'imode': name in IMODE})
         continue
     vpath = '/sys/' + rel
     blocks.append(f'<script type="text/x-htmlos" data-path="{vpath}">\n{text}</script>')
+blocks.append('<script type="text/x-htmlos" data-path="/sys/apps.json">\n' + json.dumps({'version': 1, 'apps': sysapps}, ensure_ascii=False, indent=1) + '\n</script>')
 html = (src / 'boot.html').read_text(encoding='utf-8')
 html = html.replace('<!--SYSFILES-->', '\n'.join(blocks)).replace('__VERSION__', VERSION).replace('__BUILD__', BUILD).replace('__CODENAME__', CODENAME)
 out = root / 'index.html'

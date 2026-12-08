@@ -284,18 +284,21 @@
     if (/^\/home\/[^/]+$/.test(p) || p === '/root') return 'home';
     if (p === '/home') return 'users';
     if (p === '/etc' || /\/\.config$/.test(p)) return 'gear';
-    if (p === '/apps' || p === '/sys/apps' || /\/\.htappdata$/.test(p)) return 'apps';
+    if (p === '/apps' || /\/\.htappdata$/.test(p)) return 'apps';
     if (p === '/sys') return 'chip';
     if (/^\/mnt\/[^/]+$/.test(p) || [OS.hdd, OS.hdd3, OS.raid].some(x => x && x.at === p)) return 'drive';
     const m = /^\/(?:home\/[^/]+|root)\/([^/]+)$/.exec(p);
     if (m) return { Desktop: 'desktop', Documents: 'docs', Downloads: 'down', Pictures: 'pics', Music: 'music', Videos: 'video', Projects: 'proj' }[m[1]] || null;
     return null;
   };
+  const htappApp = p => { if (!OS.apps) return null; for (const id in OS.apps) { const a = OS.apps[id]; if (a.htapp === p && !a.hidden) return a; } return null; };
   // ファイル・フォルダのアイコンの URL（<img src>）
   OS.fileIconSrc = function (p, isDir) {
     try { if (OS.htui && OS.htui.trash && p === OS.htui.trash.dir()) return OS.trashIconSrc(OS.htui.trash.items().length > 0); } catch (e) { /* ゴミ箱がない */ }
     if (isDir) { const em = OS.folderEmblem(p); return url('d:' + (em || ''), () => folderSvg(em)); }
     const ext = OS.path.ext(p).toLowerCase(), k0 = OS.fs.kind(p);
+    // 9.2.1: 入っている .htapp（/apps）は、そのアプリのアイコン
+    if (k0 === 'htapp') { const a = htappApp(p), u = a && OS.appIconSrc(a); if (u) return u; }
     const k = k0 === 'text' && CODE_EXT.includes(ext) ? 'code' : k0 === 'other' ? 'other' : k0;
     const label = (ext || '').toUpperCase().slice(0, 5).replace(/[^A-Z0-9]/g, '');
     return url('f:' + k + ':' + label, () => fileSvg(k, label));
@@ -305,7 +308,7 @@
   // <img> を作る
   OS.fileIconEl = function (p, isDir, size, src) {
     const im = document.createElement('img');
-    im.className = 'fico'; im.alt = ''; im.draggable = false; im.width = im.height = size || 32;
+    im.className = 'fico' + (!isDir && !src && /\.htapp$/i.test(p) && htappApp(p) && OS.appIconSrc(htappApp(p)) ? ' appico' : ''); im.alt = ''; im.draggable = false; im.width = im.height = size || 32;
     im.src = src || OS.fileIconSrc(p, isDir);
     return im;
   };

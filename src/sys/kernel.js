@@ -1338,12 +1338,23 @@
   };
 
   // ---------- パッケージ（あとから入れるアプリ。/apps/*.js に置かれ、起動時に読み込まれる）
-  // ---------- パッケージ（9.2: .htapp。中身は /sys/htapp.js）
-  //   /apps/<パッケージの ID>.htapp。アプリの pkg にはそのファイル名が入る
+  // ---------- アプリ（9.2: .htapp。中身は /sys/htapp.js）
+  //   すべてのアプリは /apps に置く。標準のアプリは /apps/org.htmlos.<名前>.htapp（一覧と読み込む順は /sys/apps.json。消せない）、
+  //   あとから入れたアプリ（パッケージ）は /apps/<パッケージの ID>.htapp。パッケージのアプリの pkg にはそのファイル名が入る
+  let sysAppsCache = null;
+  OS.sysApps = function () {
+    if (sysAppsCache) return sysAppsCache;
+    try { const j = JSON.parse(fs.read('/sys/apps.json')); sysAppsCache = (j.apps || []).filter(a => a && /^[\w.-]+\.htapp$/.test(a.file)); } catch (e) { sysAppsCache = []; }
+    return sysAppsCache;
+  };
+  OS.isSysApp = name => OS.sysApps().some(a => a.file === name);
   OS.pkg = {
     dir: '/apps',
     errors: {}, // 起動のときに読み込めなかったパッケージ: 名前 → 理由（hStore に出す）
-    list() { return fs.isDir('/apps') ? fs.list('/apps').filter(n => n.endsWith('.htapp')) : []; },
+    // あとから入れたもの（標準のアプリを除く）
+    list() { return fs.isDir('/apps') ? fs.list('/apps').filter(n => n.endsWith('.htapp') && !OS.isSysApp(n)) : []; },
+    // 標準のアプリも含めた、/apps のすべての .htapp
+    all() { return fs.isDir('/apps') ? fs.list('/apps').filter(n => n.endsWith('.htapp')) : []; },
     async load(name) { return OS.htapp.run('/apps/' + name, name); },
     _admin(user) { if (!users.isRoot(user)) throw new Error('パッケージの追加・削除には root 権限が必要です（jsh では su で root になってください）'); },
     _unregister(name) {
@@ -1363,6 +1374,7 @@
       } else u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
       const info = await OS.htapp.read(u8, name || 'app.htapp');
       const m = info.manifest;
+      if (OS.isSysApp(m.id + '.htapp') || /^org\.htmlos\.[a-z0-9-]+$/.test(m.id) && OS.sysApps().some(a => a.file === m.id + '.htapp')) throw new Error(m.id + ' は htmlOS の標準のアプリなので、パッケージとしては入れられません');
       if (!new RegExp(OS.htapp.types[m.type] + '\\s*\\(').test(info.code)) throw new Error('パッケージではありません（' + m.main + ' に OS.' + OS.htapp.types[m.type] + ' がありません）');
       const file = m.id + '.htapp', p = '/apps/' + file;
       fs.mkdir('/apps', { parents: true });
@@ -1382,6 +1394,7 @@
     remove(name, user, opt) {
       OS.pkg._admin(user);
       if (!name.endsWith('.htapp') && fs.exists('/apps/' + name + '.htapp')) name += '.htapp';
+      if (OS.isSysApp(name)) throw new Error(name + ' は htmlOS の標準のアプリなので、削除できません');
       if (!fs.exists('/apps/' + name)) throw new Error(name + ': そのようなパッケージはありません');
       if (opt && opt.purge) for (const id in OS.apps) if (OS.apps[id].pkg === name) { const d = '/etc/htapp/' + id; try { if (fs.exists(d)) fs.rm(d, { recursive: true }); } catch (e) { /* なければよい */ } }
       fs.rm('/apps/' + name); OS.pkg._unregister(name); delete OS.pkg.errors[name];
@@ -1411,8 +1424,35 @@
       return out;
     }
   };
-  // 標準のアプリ（/sys/apps/<番号>-<名前>.htapp）を読み込む
-  OS.loadSysApp = function (n) { if (!/\.htapp$/.test(n)) n += '.htapp'; return OS.htapp.run('/sys/apps/' + n, null); };
+  // ---------- /bin（9.2）: 標準のコマンドを 1 つずつファイルにする（中身は jsh の組み込みのコマンドを呼ぶだけのスクリプト）
+  //   起動のたびに作り直す。印（BIN_MARK）のない、自分で置いたファイルは上書きしない。なくなったコマンドのファイルは消す
+  const BIN_MARK = '# htmlOS の標準のコマンド';
+  OS.binSync = function () {
+    if (!OS.Jsh) return 0;
+    const names = new Set();
+    try {
+      const tty = { capture: null, print() {}, println() {}, clear() {}, focus() {}, read() { return Promise.resolve(null); } };
+      const sh = new OS.Jsh(tty, 'root', { service: 'bin' });
+      sh.cmds.forEach(n => names.add(n));
+    } catch (e) { return 0; }
+    for (const n in OS.commands) if (!OS.commands[n].pkg) names.add(n);
+    if (!fs.isDir('/bin')) fs.mkdir('/bin', { parents: true, owner: 'root' });
+    let n = 0;
+    for (const name of [...names].sort()) {
+      if (!/^[A-Za-z0-9_][\w.-]*$/.test(name)) continue;
+      const p = '/bin/' + name, body = '#!/bin/jsh\n' + BIN_MARK + '「' + name + '」。jsh に組み込まれていて、このファイルは起動のたびに作り直されます\n' + name + ' "$@"\n';
+      const st = fs.stat(p);
+      if (st && (st.t !== 'f' || st.c === body || !String(st.c).includes(BIN_MARK))) continue;
+      fs.write(p, body, { owner: 'root', mode: 0o755 }); n++;
+    }
+    for (const f of fs.list('/bin')) {
+      if (names.has(f)) continue;
+      try { const st = fs.stat('/bin/' + f); if (st && st.t === 'f' && String(st.c).includes(BIN_MARK)) { fs.rm('/bin/' + f); n++; } } catch (e) { /* 消せない */ }
+    }
+    return n;
+  };
+  // 標準のアプリ（/apps/org.htmlos.<名前>.htapp）を読み込む。名前だけ（'hstudio'）でもよい
+  OS.loadSysApp = function (n) { if (!/\.htapp$/.test(n)) n = (/^org\.htmlos\./.test(n) ? n : 'org.htmlos.' + n) + '.htapp'; return OS.htapp.run('/apps/' + n, null, { system: true }); };
   OS.launch = function (id, arg) {
     if (!OS.htui || !OS.htui.running || !OS.htui.user) throw new Error('HTUi が起動していません。「htui start」でデスクトップを起動してください');
     const a = OS.apps[id];
@@ -1717,10 +1757,10 @@
 
   // ---------- 起動（起動画面は最低でも約1.2秒表示する。GUIはスプラッシュ、CUIは起動ログ）
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const I_APPS = ['04-welcome.htapp', '05-installer.htapp', '06-about.htapp', '10-terminal.htapp', '20-hedit.htapp', '50-hfile.htapp'];
+
   // htmlOS i の「htmlOS を試す」: まだ読み込んでいないアプリを読み込む（each(名前) を 1 つごとに呼ぶ）
   OS.loadMoreApps = async function (each) {
-    const all = fs.list('/sys/apps').filter(n => n.endsWith('.htapp') && !I_APPS.includes(n)), done = [];
+    const all = OS.sysApps().filter(a => !a.imode).map(a => a.file), done = [];
     for (const n of all) {
       try { await OS.loadSysApp(n); done.push(n); } catch (e) { /* 読めないアプリは飛ばす */ }
       if (each) await each(n);
@@ -1759,13 +1799,12 @@
     }
     // htmlOS i は最小構成: Welcome・インストーラー・Terminal・hedit・hFile だけ。セーフモードと htmlOS i ではパッケージ（/apps）を読み込まない
     // 9.2: アプリは .htapp（ZIP）。/apps に .js のパッケージが残っていたら、読み込む前に .htapp に変える
-    let apps = fs.list('/sys/apps').filter(n => n.endsWith('.htapp'));
-    if (OS.imode) apps = apps.filter(n => I_APPS.includes(n));
+    let apps = OS.sysApps().filter(a => !OS.imode || a.imode).map(a => a.file);
     let pkgs = OS.safe || OS.imode ? [] : OS.pkg.list();
     const oldJs = OS.safe || OS.imode || !fs.isDir('/apps') ? 0 : fs.list('/apps').filter(n => n.endsWith('.js')).length;
     try { OS.build = (JSON.parse(store.get('meta')) || {}).build || BOOT.build || '?'; } catch (e) { OS.build = BOOT.build || '?'; }
     const core = ['/sys/init.js', '/sys/ipc.js', '/sys/raid.js', '/sys/procfs.js', '/sys/fb.js', '/sys/cursor.js', '/sys/archive.js', '/sys/htapp.js', '/sys/snapshot.js', '/sys/office.js', '/sys/iwa.js', '/sys/jsh.js', '/sys/nano.js', '/sys/appicons.js', '/sys/htui.js', '/sys/hdm.js', '/sys/shells.js'];
-    const total = 2 + core.length + apps.length + pkgs.length + oldJs; let done = 0;
+    const total = 3 + core.length + apps.length + pkgs.length + oldJs; let done = 0;
     const step = async (s, failed) => {
       if (OS.klog) OS.klog(s, failed ? 3 : 6); else (OS._klog = OS._klog || []).push({ t: Date.now(), msg: s, prio: failed ? 3 : 6 });
       tty.print('['); tty.print(failed ? 'FAILED' : '  OK  ', failed ? 'err' : 'ok'); tty.println('] ' + s);
@@ -1795,6 +1834,7 @@
     }
     users.ensureRoot();
     users.list().forEach(u => users.ensureHome(u.name));
+    try { const nb = OS.binSync(); await step('/bin に標準のコマンドを置きました' + (nb ? '（' + nb + ' 個を更新）' : '')); } catch (e) { await step('/bin: ' + e.message, true); }
     if (!fs.exists('/mnt')) fs.mkdir('/mnt');
     // HDD1: 前に使ったフォルダの許可が残っていれば /mnt/hdd1 に接続する（許可が要るときは hFile の「HDD1」から）
     if (!base.disk && HD.supported) {

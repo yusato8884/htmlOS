@@ -2497,3 +2497,4 @@ img.fico{flex:none;display:block;object-fit:contain;pointer-events:none;-webkit-
 .desk-file .dico.img{background:none!important;box-shadow:none!important;border-radius:0!important;width:52px;height:52px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
 .desk-file .dico.img img.fico{width:52px;height:52px}
 .ha-nm img.fico{display:inline-block;vertical-align:-4px;margin-right:4px}
+img.fico.appico{border-radius:23%;transform:scale(.86);box-shadow:0 1px 3px rgba(0,0,0,.3)}

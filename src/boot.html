@@ -488,8 +488,10 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     parts.forEach(function (s) { cur += '/' + s; if (store.get('f:' + cur) == null) put(cur, { t: 'd', m: Date.now(), o: 'root' }); });
   }
   function writeSys(log) {
-    // メディアにない古い /sys/apps のファイル（9.1 までの .js のアプリなど）を消す
-    store.keys('f:/sys/apps/').forEach(function (k) { if (!media[k.slice(2)]) { store.del(k); if (log) log('削除: ' + k.slice(2)); } });
+    // 9.2: 標準のアプリは /apps/org.htmlos.*.htapp。9.1 までの /sys/apps（.js のアプリ）と、前のメディアにあってこのメディアにない標準のアプリを消す
+    store.keys('f:/sys/apps/').forEach(function (k) { store.del(k); if (log) log('削除: ' + k.slice(2)); });
+    if (store.get('f:/sys/apps') != null) store.del('f:/sys/apps');
+    var old = getMeta(); ((old && old.sysFiles) || []).forEach(function (p) { if (!media[p] && store.get('f:' + p) != null) { store.del('f:' + p); if (log) log('削除: ' + p); } });
     Object.keys(media).forEach(function (path) {
       mkdirp(path.slice(0, path.lastIndexOf('/')) || '/');
       var node = { t: 'f', c: media[path], m: Date.now(), o: 'root' };
@@ -499,6 +501,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     });
     var meta = getMeta() || { installedAt: Date.now() };
     meta.version = MEDIA_VERSION; meta.build = MEDIA_BUILD; meta.codename = MEDIA_CODENAME; meta.updatedAt = Date.now();
+    meta.sysFiles = Object.keys(media).filter(function (p) { return p.indexOf('/apps/') === 0; });
     store.set('meta', JSON.stringify(meta));
   }
   function getMeta() { try { return JSON.parse(store.get('meta')); } catch (e) { return null; } }
@@ -507,7 +510,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   async function install(user, pw, mode, log, rootPw, opt) {
     opt = opt || {};
     store.wipe();
-    ['/sys/apps', '/etc', '/home', '/tmp', '/bin'].forEach(mkdirp);
+    ['/apps', '/etc', '/home', '/tmp', '/bin'].forEach(mkdirp);
     writeSys(log);
     put('/etc/passwd', { t: 'f', m: Date.now(), o: 'root', c: JSON.stringify([{ name: user, pw: await hash(pw), admin: true, color: '#3584e4', created: Date.now() },
       { name: 'root', pw: await hash(rootPw ? rootPw : pw), admin: true, root: true, color: '#c01c28', created: Date.now() }], null, 1) });
@@ -526,7 +529,7 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     keyHandler = null;
     var ramS = memStore();
     store = ramS;
-    ['/sys/apps', '/etc', '/home', '/tmp', '/bin', '/root'].forEach(mkdirp);
+    ['/apps', '/etc', '/home', '/tmp', '/bin', '/root'].forEach(mkdirp);
     writeSys();
     var now = Date.now();
     put('/etc/passwd', { t: 'f', m: now, o: 'root', c: JSON.stringify([{ name: 'root', pw: await hash(''), admin: true, root: true, color: '#c01c28', created: now }], null, 1) });

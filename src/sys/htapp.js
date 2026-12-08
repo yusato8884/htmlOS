@@ -3,7 +3,8 @@
      manifest.json   アプリの情報（id・name・version・type・app・icon・color・iconImage・permissions・main など。hStore/README.md）
      app.js          アプリ本体（manifest の main。OS.registerApp・registerCommand・registerSession を呼ぶ）
      icon.png など   アイコンの画像（manifest の iconImage。なくてもよい）
-   ・標準のアプリは /sys/apps/<番号>-<名前>.htapp、あとから入れたアプリは /apps/<パッケージの ID>.htapp に置き、起動のときに中を読んで実行する
+   ・アプリはすべて /apps に置き、起動のときに中を読んで実行する。標準のアプリは /apps/org.htmlos.<名前>.htapp（/sys/apps.json の順）、
+     あとから入れたアプリは /apps/<パッケージの ID>.htapp
    ・アプリのデータは ~/.htappdata/<アプリの ID>/（ユーザーごと）と /etc/htapp/<アプリの ID>/（全体・書くには root）に置く（OS.appData） */
 (function () {
   const OS = window.OS, path = OS.path, enc = new TextEncoder(), dec = new TextDecoder();
@@ -39,7 +40,7 @@
   }
 
   // .htapp を読む → { manifest, code, icon（data: URL か null）, files }
-  async function read(u8, name) {
+  async function read(u8, name, opt) {
     if (!(u8 instanceof Uint8Array)) u8 = new Uint8Array(u8);
     name = name || 'app.htapp';
     if (!(u8.length > 22 && u8[0] === 0x50 && u8[1] === 0x4B)) throw new Error(name + ': .htapp（ZIP）ではありません');
@@ -55,7 +56,8 @@
     if (!mb) throw new Error(name + ': manifest.json がありません');
     let m;
     try { m = JSON.parse(dec.decode(mb)); } catch (e) { throw new Error(name + ': manifest.json を読めません（' + e.message + '）'); }
-    check(m, { system: m.system === true && /^\/sys\//.test(name) });
+    if (m.system === true && !(opt && opt.system)) throw new Error(name + ': 標準のアプリ（system）としての .htapp は入れられません');
+    check(m, { system: m.system === true });
     const cb = await get(m.main || 'app.js');
     if (!cb) throw new Error(name + ': ' + (m.main || 'app.js') + ' がありません');
     let icon = null;
@@ -97,8 +99,8 @@
   async function fromJs(code, opt) { return build({ manifest: guess(code, opt), code: code, icon: opt && opt.icon }); }
 
   // 読み込んで実行する。pkg はパッケージの名前（/apps のファイル名。標準のアプリは null）
-  async function run(p, pkg) {
-    const info = await read(fileBytes(OS.fs, p), p);
+  async function run(p, pkg, opt) {
+    const info = await read(fileBytes(OS.fs, p), p, opt);
     const prev = OS._loading, before = new Map(Object.entries(OS.apps));
     OS._loading = pkg;
     try { OS.exec(info.code, p + '/' + (info.manifest.main || 'app.js')); }

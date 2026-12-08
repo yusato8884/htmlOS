@@ -48,14 +48,14 @@
   // man で出す詳しい説明と例（help にある書式・説明に足す）
   const MAN = {
     ls: { d: '-l で詳しく（種類・持ち主・大きさ・日時）、-a で . から始まる隠しファイルも表示します。\nシンボリックリンクは -l のとき「名前 -> リンク先」と表示します。', e: ['ls -l /sys', 'ls -a ~', 'ls("/sys").length'] },
-    grep: { d: 'パターンは JavaScript の正規表現です。ファイルを指定しないときは、パイプで渡された文字から探します。\n-i 大文字と小文字を区別しない、-v 一致しない行、-n 行番号をつける、-c 一致した行の数だけ。', e: ['ls | grep foo', 'grep -n error log.txt', 'cat /etc/passwd | grep -i ROOT', 'ls -l /sys/apps | grep -v ".js" | wc -l'] },
+    grep: { d: 'パターンは JavaScript の正規表現です。ファイルを指定しないときは、パイプで渡された文字から探します。\n-i 大文字と小文字を区別しない、-v 一致しない行、-n 行番号をつける、-c 一致した行の数だけ。', e: ['ls | grep foo', 'grep -n error log.txt', 'cat /etc/passwd | grep -i ROOT', 'ls /apps | grep -v org.htmlos | wc -l'] },
     sed: { d: 's/パターン/置き換え/フラグ の形だけ使えます。パターンは JavaScript の正規表現で、置き換えでは $1（1 つめの括弧）や $&（一致した部分）が使えます。g ですべて、i で大文字小文字を区別しません。', e: ['ls | sed s/.txt/.md/', "cat memo.txt | sed 's/foo/bar/g'"] },
     cat: { d: 'ファイルを省くと、パイプで渡された文字をそのまま出します。', e: ['cat memo.txt', 'cat a.txt b.txt > ab.txt', 'ls | cat'] },
     xargs: { d: '受け取った文字を空白と改行で区切り、コマンドの引数の後ろに付けて 1 回実行します。空白を含む名前は " " で囲んでおきます。', e: ['find ~ -name "*.tmp" | xargs rm', 'echo a.txt b.txt | xargs cat'] },
     mount: { d: 'HDD1 は File System Access API で選んだ PC のフォルダです。中身をすべて読み込んで /mnt/hdd1 に見せ、書き込みは PC のフォルダにもそのまま反映します。\nブラウザの決まりで、ページを開き直したあとはフォルダを使う許可がもう一度必要です（mount hdd1 か、hFile の HDD1 から）。', e: ['mount', 'mount hdd1', 'mount hdd1 -p', 'ls /mnt/hdd1 | grep .md', 'umount hdd1'] },
-    head: { e: ['head -n 3 memo.txt', 'ls -l /sys/apps | head -5'] },
+    head: { e: ['head -n 3 memo.txt', 'ls -l /apps | head -5'] },
     tail: { e: ['tail -n 20 log.txt', 'history | tail -5'] },
-    wc: { d: '何も指定しないと「行数 単語数 文字数」の順に出します。', e: ['wc memo.txt', 'ls /sys/apps | wc -l'] },
+    wc: { d: '何も指定しないと「行数 単語数 文字数」の順に出します。', e: ['wc memo.txt', 'ls /apps | wc -l'] },
     sort: { e: ['sort names.txt', 'cat scores.txt | sort -n -r', 'cat list.txt | sort -u'] },
     uniq: { d: '続けて並んでいる同じ行だけをまとめます。全体で重複を消すときは、先に sort します。', e: ['cat list.txt | sort | uniq -c'] },
     cut: { d: '-f の列番号は 1 から数えます。1,3 や 2-4 のように書けます。-d を省くと区切りはタブです。', e: ['cut -d , -f 1,3 data.csv', 'cat /etc/passwd | cut -c 1-20'] },
@@ -65,7 +65,7 @@
     find: { d: '-name のパターンでは * と ? が使えます（大文字小文字は区別しません）。-type は f（ファイル）・d（ディレクトリ）・l（リンク）。', e: ['find ~ -name "*.txt"', 'find /sys -type d'] },
     tree: { e: ['tree ~', 'tree /sys'] },
     du: { e: ['du ~', 'du -s /sys'] },
-    ln: { d: 'htmlOS のファイルシステムはハードリンクを持たないので、-s（シンボリックリンク）だけ使えます。\nリンクを通した読み書きも、リンク先の場所の許可で判断します。', e: ['ln -s /sys/apps apps', 'ln -s ~/Documents/memo.txt ~/Desktop/memo'] },
+    ln: { d: 'htmlOS のファイルシステムはハードリンクを持たないので、-s（シンボリックリンク）だけ使えます。\nリンクを通した読み書きも、リンク先の場所の許可で判断します。', e: ['ln -s /apps apps', 'ln -s ~/Documents/memo.txt ~/Desktop/memo'] },
     file: { e: ['file /sys/kernel.js', 'file ~/*'] },
     free: { d: 'JS ヒープはブラウザがこのページに使わせるメモリです（Chrome などだけが教えてくれます）。' },
     hostname: { d: '名前はプロンプト（ユーザー@名前）にも出ます。/etc/config.json に保存されます。', e: ['hostname', 'hostname my-pc'] },
@@ -185,6 +185,15 @@
       const jsLike = /^(\(|\.[A-Za-z_$][\w$]*\s*\(|\[|=|[+\-*\/%<>&|^?:,]\s|[+\-*\/]=|instanceof\b|in\b)/;
       const segs = [];
       for (let seg of parts) {
+        // 9.2: パスで書いたコマンド（/bin/ls・./hello.jsh など）もパイプの中で使える
+        const pm = seg.match(/^((?:\.\.?\/|\/|~\/)[^\s|]+)(?:\s+([\s\S]*))?$/);
+        if (pm && parts.length > 1) {
+          const sc = this.abs(pm[1]);
+          if (!this.fs.isFile(sc)) return null;
+          if (!this.fs.canExec(sc)) throw new Error(pm[1] + ': 実行する許可がありません（chmod +x ' + pm[1] + ' で実行できるようになります）');
+          segs.push({ name: 'run', rest: JSON.stringify(sc) + (pm[2] ? ' ' + pm[2] : '') });
+          continue;
+        }
         let m = seg.match(/^([A-Za-z_$][\w$-]*)(?:\s+([\s\S]*))?$/);
         if (m && this.aliases[m[1]]) { seg = this.aliases[m[1]] + (m[2] ? ' ' + m[2] : ''); m = seg.match(/^([A-Za-z_$][\w$-]*)(?:\s+([\s\S]*))?$/); }
         if (!m || (m[2] && jsLike.test(m[2]))) return null;
@@ -759,6 +768,9 @@
       def('run', 'run スクリプト [引数...]', 'スクリプトを実行。.jsh（か #!/bin/jsh）はシェルスクリプト、ほかは JavaScript。引数は $1… / args', async (p, ...a) => {
         if (!p) throw new Error('スクリプトを指定してください');
         const q = A(p), code = fs.read(q);
+        // 9.2: /bin の標準のコマンドのファイルは、組み込みのコマンドをそのまま呼ぶ（パイプの入力もそのまま渡る）
+        const bm = /^#!\/bin\/jsh\n# htmlOS の標準のコマンド「([\w.-]+)」/.exec(code);
+        if (bm && self.cmds.has(bm[1]) && env[bm[1]]) return env[bm[1]](...a);
         if (Jsh.isShellScript(q, code)) return self.runScript(q, a, code);
         const old = env.args;
         env.args = a;
@@ -776,10 +788,10 @@
       const unameStr = () => OS.name + ' ' + OS.version + ' [' + OS.htui.sdk.full + '] (' + (OS.store.ram ? 'ramdisk' : OS.store.disk ? 'hdd1' : OS.store.idb ? 'hdd2' : 'localstorage') + ') ' + navigator.userAgent;
       def('uname', 'uname', 'システム情報', unameStr);
       // htosver（6.2.0）: htmlOS のバージョン情報。GUI（デスクトップ）では設定の「システム」を開き（6.2.3）、
-      // CUI ではアスキーアートのロゴと文字で出す。-t で GUI でも文字で。中身は OS.about（/sys/apps/06-about.htapp）
+      // CUI ではアスキーアートのロゴと文字で出す。-t で GUI でも文字で。中身は OS.about（/apps/org.htmlos.about.htapp）
       def('htosver', 'htosver [-t]', 'htmlOS のバージョン情報（GUI では設定の「システム」を開く。-t で文字だけ）', (...a) => {
         const g = getopts(a).o, ab = OS.about;
-        if (!ab) throw new Error('htosver: バージョン情報（/sys/apps/06-about.htapp）が読み込まれていません');
+        if (!ab) throw new Error('htosver: バージョン情報（/apps/org.htmlos.about.htapp）が読み込まれていません');
         if (OS.htui.running && OS.htui.user && OS.apps.settings && !g.t) {
           const w = OS.htui.wins.find(x => x.app === 'settings' && !x.closed && x.showPage);
           if (w) { w.showPage('system'); w.focus(); } else OS.launch('settings', 'system');
@@ -923,8 +935,8 @@
       def('hreversi', 'hreversi', 'リバーシ（CPU・二人で対戦）', () => { OS.launch('hreversi'); });
       def('harchive', 'harchive [アーカイブ]', 'アーカイブマネージャー（ZIP・tar・tar.gz・gz を開く・作る・展開する）', p => { OS.launch('harchive', p == null ? null : A(p)); });
       def('hclock', 'hclock [alarm|timer|stopwatch|world]', '時計（アラーム・タイマー・ストップウォッチ・世界時計）', tab => { OS.launch('hclock', tab ? { tab: String(tab) } : null); });
-      // hClock（7.3）: timer / alarm。中身は OS.clock（/sys/apps/71-hclock.htapp）、鳴らすのは hclock.service（そのユーザーがデスクトップにログインしているとき）
-      const CK = () => { if (!OS.clock) throw new Error('hClock（/sys/apps/71-hclock.htapp）が読み込まれていません'); return OS.clock; };
+      // hClock（7.3）: timer / alarm。中身は OS.clock（/apps/org.htmlos.hclock.htapp）、鳴らすのは hclock.service（そのユーザーがデスクトップにログインしているとき）
+      const CK = () => { if (!OS.clock) throw new Error('hClock（/apps/org.htmlos.hclock.htapp）が読み込まれていません'); return OS.clock; };
       const ckWarn = () => OS.htui && OS.htui.running && OS.htui.user === self.user ? '' : '\n（いまはデスクトップにログインしていないので、' + self.user + ' でログインしているあいだに鳴ります）';
       const ckTime = t => new Date(t).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
       def('timer', 'timer [時間 [名前]] | timer pause|resume|reset|stop 番号', 'タイマー（例: timer 3m カップ麺）。何も付けないと一覧', (...a) => {
@@ -1138,7 +1150,7 @@
       }
       // HTUi Studio の CLI 版（GUI 版と同じ OS.studio を使う）。引数なしで TUI、サブコマンドはスクリプトからも使える
       def('hstudio', 'hstudio [tui [プロジェクト]] / new app|cmd|de 名前 / list / build / run / install / open [プロジェクト]', 'HTUi Studio（アプリ・コマンド・デスクトップ環境を作る）。引数なしで矢印キーで操作する TUI', async (sub, ...a) => {
-        if (!OS.studio) { try { await OS.loadSysApp('24-hstudio'); } catch (e) { /* 下で知らせる */ } }
+        if (!OS.studio) { try { await OS.loadSysApp('hstudio'); } catch (e) { /* 下で知らせる */ } }
         const S = OS.studio;
         if (!S) throw new Error('HTUi Studio が見つかりません');
         const usage = ['使い方: hstudio            矢印キー・Enter・Esc で操作する TUI を開く',
@@ -1759,7 +1771,7 @@
       def('unalias', 'unalias 名前', 'エイリアスを消す', (...a) => { a.forEach(n => { if (!self.aliases[n]) throw new Error(n + ': そのようなエイリアスはありません'); delete self.aliases[n]; if (!env[n]) self.cmds.delete(n); }); });
       def('which', 'which コマンド...', 'コマンドの正体（組み込み・エイリアス・アプリ）を表示', (...a) => {
         if (!a.length) throw new Error('コマンド名を指定してください');
-        return a.map(n => self.aliases[n] ? n + ': エイリアス（' + self.aliases[n] + '）' : env[n] && self.cmds.has(n) ? n + ': jsh の組み込みコマンド' + (OS.apps[n] ? '（アプリ ' + OS.apps[n].name + ' を開く）' : '') : OS.apps[n] ? n + ': アプリ（launch ' + n + '）' : n + ': 見つかりません').join('\n');
+        return a.map(n => self.aliases[n] ? n + ': エイリアス（' + self.aliases[n] + '）' : env[n] && self.cmds.has(n) ? n + ': jsh の組み込みコマンド' + (fs0.isFile('/bin/' + n) ? '（/bin/' + n + '）' : '') + (OS.apps[n] ? '（アプリ ' + OS.apps[n].name + ' を開く）' : '') : OS.apps[n] ? n + ': アプリ（launch ' + n + '）' : n + ': 見つかりません').join('\n');
       });
       def('type', 'type コマンド', 'which と同じ', (...a) => env.which(...a));
       def('man', 'man コマンド', 'コマンドの説明書を表示', name => {
