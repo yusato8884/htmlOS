@@ -123,7 +123,7 @@
   const UDIR = '/etc/hinit', ENFILE = '/etc/hinit/enabled.json';
   const units = new Map(), state = new Map();
   const list = v => v == null ? [] : (Array.isArray(v) ? v : String(v).split(/[\s,]+/)).filter(Boolean).map(norm);
-  function norm(n) { n = String(n).trim(); return /\.(service|target)$/.test(n) ? n : n + '.service'; }
+  function norm(n) { n = String(n).trim(); return /\.(service|target|timer)$/.test(n) ? n : n + '.service'; }
   const S = n => {
     let s = state.get(n);
     if (!s) {
@@ -135,7 +135,7 @@
     }
     return s;
   };
-  const short = n => n.replace(/\.(service|target)$/, '');
+  const short = n => n.replace(/\.(service|target|timer)$/, '');
   const ilog = (msg, prio) => journal.log('hinit', msg, { pid: 1, prio: prio });
   let enabledMap = {};
   function loadEnabled() { try { enabledMap = JSON.parse(fs.read(ENFILE)) || {}; } catch (e) { enabledMap = {}; } }
@@ -151,7 +151,8 @@
       after: list(d.after), before: list(d.before), requires: list(d.requires), wants: list(d.wants), wantedBy: list(d.wantedBy),
       restart: d.restart || 'no', restartSec: d.restartSec == null ? 1 : Number(d.restartSec), remainAfterExit: !!d.remainAfterExit,
       user: d.user || 'root', cmd: d.cmd || null, start: d.start || null, stop: d.stop || null, reload: d.reload || null,
-      defaultEnabled: d.defaultEnabled !== false, refuseStop: !!d.refuseStop, doc: d.doc || null
+      defaultEnabled: d.defaultEnabled !== false, refuseStop: !!d.refuseStop, doc: d.doc || null,
+      timer: !!d.timer, triggers: d.triggers || null // 9.0: タイマーと、それが動かす unit
     };
     units.set(name, u);
     return u;
@@ -206,11 +207,126 @@
       stop: execStop ? async () => { const sh = headlessShell(name, o['Service.User'] || 'root', () => 0); try { await sh.exec(execStop, true); } catch (e) { /* 止める処理の失敗はログだけ */ } sh._tty.flush(); } : null
     });
   }
+  // ---- タイマー（.timer。htmlOS 9.0 Canopus）: 決まった時刻・間隔で .service を起動する（systemd の timer と同じ考え方）
+  //   /etc/hinit/名前.timer:
+  //     [Unit] Description=…
+  //     [Timer] OnCalendar=daily | weekly | hourly | Mon..Fri *-*-* 09:00 | *:0/15 など  OnBootSec=5min  OnUnitActiveSec=1h
+  //             Unit=動かす.service（省くと同じ名前の .service）  Persistent=true（止まっていたあいだの分を、起動したときに 1 回動かす）
+  //     [Install] WantedBy=timers.target
+  //   JS からは OS.init.timer({ name: 'foo.timer', desc, onCalendar, onBootSec, onUnitActiveSec, unit, persistent })
+  const TFILE = '/var/lib/hinit/timers.json';
+  const tstate = {}; // 名前 → { next, last, unit }
+  let tlast = null;
+  function timerLast() { if (!tlast) { try { tlast = JSON.parse(fs.read(TFILE)) || {}; } catch (e) { tlast = {}; } } return tlast; }
+  function saveTimerLast() { if (OS.live || OS.imode) return; try { fs.mkdir('/var/lib/hinit', { parents: true }); fs.write(TFILE, JSON.stringify(timerLast())); } catch (e) { /* 書けなくても動く */ } }
+  // 時間の長さ: 30s・5min・2h・1d・1h 30min・1week → ミリ秒
+  function spanMs(v) {
+    if (v == null || v === '') return null;
+    const U = { ms: 1, msec: 1, s: 1e3, sec: 1e3, second: 1e3, seconds: 1e3, m: 6e4, min: 6e4, minute: 6e4, minutes: 6e4, h: 36e5, hr: 36e5, hour: 36e5, hours: 36e5, d: 864e5, day: 864e5, days: 864e5, w: 6048e5, week: 6048e5, weeks: 6048e5 };
+    let t = 0, ok = false;
+    String(v).replace(/(\d+(?:\.\d+)?)\s*([a-z]*)/gi, (m, n, u) => { const k = U[(u || 's').toLowerCase()]; if (k) { t += parseFloat(n) * k; ok = true; } return ''; });
+    if (!ok) throw new Error('時間の長さ「' + v + '」が読めません（例: 30s・5min・2h・1d）');
+    return t;
+  }
+  // OnCalendar= の読み方（分の単位まで）。曜日 年-月-日 時:分[:秒]。* ・ a,b ・ a..b ・ a/n
+  const DOW = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+  function calParse(src) {
+    let s = String(src).trim();
+    const SH = { minutely: '*-*-* *:*', hourly: '*-*-* *:00', daily: '*-*-* 00:00', weekly: 'Mon *-*-* 00:00', monthly: '*-*-01 00:00', yearly: '*-01-01 00:00', annually: '*-01-01 00:00', quarterly: '*-01,04,07,10-01 00:00' };
+    s = SH[s.toLowerCase()] || s;
+    const field = (t, lo, hi, name) => {
+      if (t === '*') return null;
+      const set = new Set();
+      t.split(',').forEach(part => {
+        let m = /^(\*|\d+)(?:\.\.(\d+))?(?:\/(\d+))?$/.exec(part);
+        if (!m) throw new Error(name + ' の「' + part + '」が読めません');
+        const a = m[1] === '*' ? lo : +m[1], b = m[2] != null ? +m[2] : m[3] != null || m[1] === '*' ? hi : a, st = m[3] != null ? +m[3] : 1;
+        if (a < lo || b > hi || st < 1) throw new Error(name + ' の「' + part + '」は ' + lo + '〜' + hi + ' の範囲で書いてください');
+        for (let x = a; x <= b; x += st) set.add(x);
+      });
+      return set;
+    };
+    let dow = null;
+    const m0 = /^([A-Za-z][A-Za-z.,]*)\s+(.*)$/.exec(s);
+    if (m0) {
+      dow = new Set();
+      m0[1].toLowerCase().split(',').forEach(p => { const r = p.split('..').map(x => DOW[x.slice(0, 3)]); if (r.some(x => x == null)) throw new Error('曜日「' + p + '」が読めません（Mon・Tue・…・Sun）'); if (r.length === 2) { for (let d = r[0]; ; d = (d + 1) % 7) { dow.add(d); if (d === r[1]) break; } } else dow.add(r[0]); });
+      s = m0[2];
+    } else if (/^[A-Za-z][A-Za-z.,]*$/.test(s)) { throw new Error('「' + src + '」が読めません'); }
+    const parts = s.split(/\s+/);
+    let date = '*-*-*', time = '00:00';
+    if (parts.length === 2) { date = parts[0]; time = parts[1]; }
+    else if (/:/.test(parts[0])) time = parts[0]; else date = parts[0];
+    const d = date.split('-'); if (d.length === 2) d.unshift('*'); if (d.length !== 3) throw new Error('日付「' + date + '」は 年-月-日 で書いてください');
+    const t = time.split(':'); if (t.length < 2 || t.length > 3) throw new Error('時刻「' + time + '」は 時:分 で書いてください');
+    return { dow: dow, y: d[0] === '*' ? null : field(d[0], 1970, 2200, '年'), mo: field(d[1], 1, 12, '月'), d: field(d[2], 1, 31, '日'), H: field(t[0], 0, 23, '時'), M: field(t[1], 0, 59, '分') };
+  }
+  function calNext(c, from) {
+    const d = new Date(from); d.setSeconds(0, 0); d.setMinutes(d.getMinutes() + 1);
+    const ok = (set, v) => !set || set.has(v);
+    for (let i = 0; i < 600000; i++) {
+      if (!ok(c.y, d.getFullYear()) || !ok(c.mo, d.getMonth() + 1) || !ok(c.d, d.getDate()) || !ok(c.dow, d.getDay())) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); if (d.getFullYear() > 2200) return null; continue; }
+      if (!ok(c.H, d.getHours())) { d.setHours(d.getHours() + 1, 0, 0, 0); continue; }
+      if (!ok(c.M, d.getMinutes())) { d.setMinutes(d.getMinutes() + 1, 0, 0); continue; }
+      return d.getTime();
+    }
+    return null;
+  }
+  function timer(d) {
+    const name = norm(d.name);
+    if (!/\.timer$/.test(name)) throw new Error(name + ': タイマーの名前は .timer で終わらせてください');
+    const target = norm(d.unit || name.replace(/\.timer$/, '.service'));
+    const cal = d.onCalendar ? calParse(d.onCalendar) : null, boot = d.onBootSec != null ? spanMs(d.onBootSec) : null, every = d.onUnitActiveSec != null ? spanMs(d.onUnitActiveSec) : null;
+    if (!cal && boot == null && every == null) throw new Error(name + ': OnCalendar= か OnBootSec= か OnUnitActiveSec= を書いてください');
+    const T = tstate[name] = tstate[name] || { next: null, unit: target };
+    T.unit = target; T.spec = d.onCalendar || ((d.onBootSec ? 'OnBootSec=' + d.onBootSec : '') + (d.onUnitActiveSec ? ' OnUnitActiveSec=' + d.onUnitActiveSec : '')).trim();
+    const nextOf = (startedAt) => {
+      const last = timerLast()[name] || null, list = [];
+      if (cal) list.push(calNext(cal, Math.max(now(), last || 0)));
+      if (boot != null && !T.bootDone) list.push((OS.bootTime || startedAt) + boot);
+      if (every != null) list.push((last && last > startedAt - every ? last : startedAt) + every);
+      const l = list.filter(x => x != null);
+      return l.length ? Math.min(...l) : null;
+    };
+    return register({
+      name: name, desc: d.desc || short(name) + ' のタイマー', source: d.source || 'builtin', file: d.file || null, text: d.text || null,
+      wantedBy: d.wantedBy || 'timers.target', after: d.after, defaultEnabled: d.defaultEnabled, timer: true, triggers: target,
+      start(ctx) {
+        const started = now();
+        let tm = null;
+        const sched = () => {
+          T.next = nextOf(started);
+          if (!T.next) { ctx.log('次に動かす時刻がありません'); return; }
+          // setTimeout は 24 日までなので、長いときは 6 時間ごとに見直す
+          tm = ctx.setTimeout(fire, Math.max(0, Math.min(T.next - now(), 6 * 3600e3)));
+        };
+        const fire = async () => {
+          if (now() < T.next - 1000) { sched(); return; }
+          if (boot != null && !T.bootDone && T.next >= (OS.bootTime || started) + boot - 1000) T.bootDone = true;
+          timerLast()[name] = now(); saveTimerLast();
+          ctx.log(target + ' を起動します');
+          try { if (!units.has(target)) throw new Error(target + ' がありません'); await start(target); } catch (e) { ctx.log(target + ' を起動できませんでした: ' + e.message, 3); }
+          sched();
+        };
+        // Persistent=true: 止まっていたあいだに時刻が来ていたら、すぐに 1 回
+        const last = timerLast()[name];
+        if (d.persistent && cal && last && calNext(cal, last) < now()) { T.next = now(); tm = ctx.setTimeout(fire, 3000); ctx.log('止まっていたあいだの分を 1 回動かします'); }
+        else sched();
+        ctx.log('次は ' + (T.next ? new Date(T.next).toLocaleString('ja-JP') : '（なし）'));
+        return () => { T.next = null; };
+      }
+    });
+  }
+  function fileTimer(file, text) {
+    const o = parseUnit(text), name = norm(file.split('/').pop());
+    return timer({ name: name, desc: o['Unit.Description'], source: 'file', file: file, text: text, onCalendar: o['Timer.OnCalendar'], onBootSec: o['Timer.OnBootSec'], onUnitActiveSec: o['Timer.OnUnitActiveSec'],
+      unit: o['Timer.Unit'], persistent: /^(yes|true|1|on)$/i.test(o['Timer.Persistent'] || ''), wantedBy: o['Install.WantedBy'] || 'timers.target' });
+  }
   function scanFiles() {
     for (const [n, u] of units) if (u.source === 'file') units.delete(n);
     let names = []; try { names = fs.isDir(UDIR) ? fs.list(UDIR) : []; } catch (e) { names = []; }
-    names.filter(n => /\.(service|target)$/.test(n)).forEach(n => {
-      try { fileUnit(UDIR + '/' + n, fs.read(UDIR + '/' + n)); }
+    names.filter(n => /\.(service|target|timer)$/.test(n)).forEach(n => {
+      try { if (/\.timer$/.test(n)) fileTimer(UDIR + '/' + n, fs.read(UDIR + '/' + n)); else fileUnit(UDIR + '/' + n, fs.read(UDIR + '/' + n)); }
       catch (e) { ilog(n + ' を読み込めませんでした: ' + e.message, 3); }
     });
   }
@@ -373,6 +489,8 @@
     for (const n of seq) {
       const u = units.get(n), was = isActive(n);
       let ok = false, why = null, t1 = null, t2 = null;
+      // opt.onstart（8.1.1）: これから起動する unit を知らせる（起動画面の右下に出す）
+      if (opt && opt.onstart && !was && u.type !== 'target') { try { await opt.onstart(u); } catch (e) { /* 表示できなくても続ける */ } }
       try {
         const p = start(n);
         if (opt && opt.timeout && u.type !== 'target') {
@@ -389,6 +507,8 @@
 
   const init = OS.init = {
     register: register, start: start, stop: stop, restart: restart, isActive: isActive, reach: reach,
+    timer: timer, calParse: calParse, calNext: calNext, spanMs: spanMs, // 9.0
+    timers: () => Array.from(units.values()).filter(u => u.timer).map(u => ({ name: u.name, unit: u.triggers, desc: u.desc, spec: (tstate[u.name] || {}).spec || '', next: isActive(u.name) ? (tstate[u.name] || {}).next || null : null, last: timerLast()[u.name] || null, active: isActive(u.name), enabled: enabled(u) })),
     has: n => units.has(norm(n)),
     unit: n => units.get(norm(n)) || null,
     state: n => { const s = state.get(norm(n)); return s ? { active: s.active, sub: s.sub, since: s.since, pid: s.pid, result: s.result } : { active: 'inactive', sub: 'dead', since: 0, pid: null, result: null }; },
@@ -406,13 +526,15 @@
     // 起動: ターゲットまで unit を順に起動する。each(unit, ok) は起動ログを出すのに使う
     async boot(target, each, opt) { ilog('htmlOS ' + OS.version + ' を起動しています（' + target + '）'); return reach(target, each, opt); },
     // 終了: 動いている unit を起動と逆の順に止める。止めたものの説明を返す
-    async shutdown() {
+    // opt.onstop（8.1.1）: これから停止する unit を知らせる（終了画面の右下に出す）
+    async shutdown(opt) {
       ilog('システムを終了します');
       const act = Array.from(units.keys()).filter(n => isActive(n) || (state.get(n) || {}).pid);
       const seq = order(new Set(act)).reverse(), done = [];
       for (const n of seq) {
         const u = units.get(n);
         if (u.type === 'target') { S(n).active = 'inactive'; S(n).sub = 'dead'; continue; }
+        if (opt && opt.onstop) { try { await opt.onstop(u); } catch (e) { /* 表示できなくても続ける */ } }
         try { await stop(n, { quiet: true }); done.push(u.desc); ilog(u.desc + ' を停止しました'); } catch (e) { /* 次へ */ }
       }
       ilog('ジャーナルを保存して終了します');
@@ -425,6 +547,7 @@
   register({ name: 'basic.target', desc: '基本システム' });
   register({ name: 'multi-user.target', desc: 'マルチユーザー（CUI）', requires: 'basic.target', after: 'basic.target' });
   register({ name: 'graphical.target', desc: 'グラフィカル（HTUi）', requires: 'multi-user.target', after: 'multi-user.target' });
+  register({ name: 'timers.target', desc: 'タイマー', wantedBy: 'multi-user.target', after: 'basic.target' }); // 9.0
 
   // ---- 組み込みのサービス
   register({
@@ -791,6 +914,7 @@
     '使い方: systemctl [コマンド] [unit...]',
     '  list-units [--all]      unit の一覧（既定。--all で止まっているものも）',
     '  list-unit-files         unit の有効・無効の一覧',
+    '  list-timers [--all]     タイマー（.timer）の次と前の時刻',
     '  status [unit]           状態（unit を省くとシステム全体）',
     '  start / stop / restart / reload unit...   起動・停止・再起動・再読み込み（管理者）',
     '  enable / disable [--now] unit...           起動時に動かすかどうか（管理者）',
@@ -800,7 +924,8 @@
     '  daemon-reload           /etc/hinit/*.service を読み込み直す（管理者）',
     '  reset-failed [unit]     失敗の印を消す',
     '  poweroff / reboot       電源を切る・再起動',
-    '自分で作る: /etc/hinit/名前.service に [Unit] Description= / [Service] ExecStart=jsh のコマンド Restart=on-failure / [Install] WantedBy=multi-user.target'
+    '自分で作る: /etc/hinit/名前.service に [Unit] Description= / [Service] ExecStart=jsh のコマンド Restart=on-failure / [Install] WantedBy=multi-user.target',
+    'タイマー:   /etc/hinit/名前.timer に [Timer] OnCalendar=daily（や Mon..Fri *-*-* 09:00・*:0/15）か OnBootSec=5min・OnUnitActiveSec=1h / [Install] WantedBy=timers.target'
   ];
   cmd({
     name: 'systemctl', usage: 'systemctl [list-units|status|start|stop|restart|enable|disable|...] [unit]', desc: 'サービスと unit の管理（htmlOS の init = hinit）。systemctl help で使い方',
@@ -816,6 +941,14 @@
           pr(pad('  UNIT', 24) + pad('LOAD', 8) + pad('ACTIVE', 10) + pad('SUB', 9) + 'DESCRIPTION', 'dim');
           l.forEach(u => { const s = init.state(u.name); pr(DOT[s.active] + ' ' + pad(u.name, 22) + pad('loaded', 8) + pad(s.active, 10) + pad(s.sub, 9) + u.desc, s.active === 'failed' ? 'err' : null); });
           return '\n' + l.length + ' 個の unit' + (all ? '' : '（止まっているものも見るには --all）');
+        }
+        case 'list-timers': { // 9.0
+          const l = init.timers().filter(t => t.active || flags.includes('--all') || flags.includes('-a'));
+          const when = t => t ? new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
+          const left = t => { if (!t) return '-'; let d = Math.round((t - now()) / 1000), neg = d < 0; d = Math.abs(d); const s2 = d >= 86400 ? Math.floor(d / 86400) + '日 ' + Math.floor(d % 86400 / 3600) + '時間' : d >= 3600 ? Math.floor(d / 3600) + '時間 ' + Math.floor(d % 3600 / 60) + '分' : d >= 60 ? Math.floor(d / 60) + '分' : d + '秒'; return neg ? s2 + ' 前' : 'あと ' + s2; };
+          pr(pad('NEXT', 20) + pad('LEFT', 16) + pad('LAST', 20) + pad('TIMER', 26) + 'ACTIVATES', 'dim');
+          l.forEach(t => pr(pad(when(t.next), 20) + pad(left(t.next), 16) + pad(when(t.last), 20) + pad(t.name, 26) + t.unit));
+          return '\n' + l.length + ' 個のタイマー' + (flags.includes('--all') ? '' : '（止まっているものも見るには --all）');
         }
         case 'list-unit-files': {
           pr(pad('UNIT FILE', 24) + pad('STATE', 10) + 'SOURCE', 'dim');

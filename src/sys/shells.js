@@ -104,8 +104,31 @@
     clock: { name: '時計', icon: 'clock', w: 230 },
     calendar: { name: 'カレンダー', icon: 'clock', w: 230 },
     sysinfo: { name: 'システム情報', icon: 'chart', w: 230 },
-    note: { name: '付箋', icon: 'edit', w: 210 }
+    note: { name: '付箋', icon: 'edit', w: 210 },
+    seg7: { name: '7セグ時計', icon: 'seg7', w: 268 } // 9.0
   };
+  // ---- 7セグ時計（9.0 Canopus）: 数字を 7 本の棒（a〜g）で描く。消えている棒もうっすら見せて、LED / 蛍光表示管の雰囲気に
+  const SEG7_COLORS = { red: ['#ff2a1f', '赤（LED）'], green: ['#39ffbe', '緑（蛍光表示管）'], amber: ['#ffae1a', 'オレンジ（LED）'], blue: ['#3da2ff', '青（LED）'], accent: ['var(--accent)', 'アクセントカラー'] };
+  const SEG7_DIG = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', 6: 'acdefg', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g', ' ': '' };
+  // 1 桁ぶんの棒（幅 w・高さ hh・太さ t）。x はその桁の左
+  function seg7Digit(x, w, hh, t) {
+    const g = t * 0.18, m = hh / 2, H = (x0, x1, y) => (x0 + t / 2 + g) + ',' + y + ' ' + (x0 + t + g) + ',' + (y - t / 2) + ' ' + (x1 - t - g) + ',' + (y - t / 2) + ' ' + (x1 - t / 2 - g) + ',' + y + ' ' + (x1 - t - g) + ',' + (y + t / 2) + ' ' + (x0 + t + g) + ',' + (y + t / 2);
+    const V = (xx, y0, y1) => xx + ',' + (y0 + t / 2 + g) + ' ' + (xx + t / 2) + ',' + (y0 + t + g) + ' ' + (xx + t / 2) + ',' + (y1 - t - g) + ' ' + xx + ',' + (y1 - t / 2 - g) + ' ' + (xx - t / 2) + ',' + (y1 - t - g) + ' ' + (xx - t / 2) + ',' + (y0 + t + g);
+    const L = x + t / 2, R = x + w - t / 2, T = t / 2, B = hh - t / 2;
+    const segs = { a: H(L - t / 2, R + t / 2, T), g: H(L - t / 2, R + t / 2, m), d: H(L - t / 2, R + t / 2, B), f: V(L, T - t / 2, m + t / 2), b: V(R, T - t / 2, m + t / 2), e: V(L, m - t / 2, B + t / 2), c: V(R, m - t / 2, B + t / 2) };
+    return Object.keys(segs).map(k => '<polygon data-s="' + k + '" points="' + segs[k] + '"/>').join('');
+  }
+  function seg7Svg(secs) {
+    // HH:MM（大）＋ SS（小）
+    const W = 34, Hh = 60, t = 7.5, gap = 9;
+    let x = 0, out = '';
+    const dig = (i, big) => { const w = big ? W : W * 0.5, hh = big ? Hh : Hh * 0.5, tt = big ? t : t * 0.55, yy = big ? 0 : Hh - hh; out += '<g class="s7d" data-i="' + i + '" transform="translate(0,' + yy + ')">' + seg7Digit(x, w, hh, tt) + '</g>'; x += w + (big ? gap : gap * 0.6); };
+    dig(0, true); dig(1, true);
+    out += '<g class="s7c"><circle cx="' + (x + 2) + '" cy="' + Hh * 0.3 + '" r="4"/><circle cx="' + (x + 2) + '" cy="' + Hh * 0.7 + '" r="4"/></g>'; x += 4 + gap + 2;
+    dig(2, true); dig(3, true);
+    if (secs) { x += 2; dig(4, false); dig(5, false); }
+    return '<svg class="s7" viewBox="-4 -4 ' + (x + 4) + ' ' + (Hh + 8) + '" width="100%" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><g transform="skewX(-6) translate(4,0)">' + out + '</g></svg>';
+  }
   const fmtSize4 = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
   function monthGrid(y, m, now) {
     const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate(), g = h('div', { class: 'ht4-days' });
@@ -205,7 +228,10 @@
           tile('music', 'BGM', () => k.bgmOn(), () => k.bgmToggle(), () => k.bgmLabel()),
           tile('layers', '透明効果', () => p().glass !== false, () => htui.setPrefs({ glass: p().glass === false })),
           tile('play', 'アニメーション', () => p().anim !== false, () => htui.setPrefs({ anim: p().anim === false })),
-          tile('grid', 'スナップアシスト', () => p().snapAssist !== false, () => htui.setPrefs({ snapAssist: p().snapAssist === false }))),
+          tile('grid', 'スナップアシスト', () => p().snapAssist !== false, () => htui.setPrefs({ snapAssist: p().snapAssist === false })),
+          // 9.0: ダークモードとクリップボードの履歴
+          tile('moon', 'ダークモード', () => htui.isDark ? htui.isDark() : false, () => htui.setPrefs({ theme: htui.isDark() ? 'light' : 'dark' }), () => ({ light: 'オフ', dark: 'オン', auto: '自動（システム）', time: '自動（時刻）' })[p().theme || 'light'] + (p().theme === 'auto' || p().theme === 'time' ? (htui.isDark() ? '・いまオン' : '・いまオフ') : '')),
+          tile('clipboard', 'クリップボード', () => false, () => { close(); htui.clipPanel(); }, () => (htui.clips || []).length + ' 件 ・ Alt+V')),
         h('div', { class: 'ht4-slider' }, h('span', { class: 'ht4-sl' }, OS.icon('audio', 16), '音量'), vol),
         h('div', { class: 'ht4-slider' }, h('span', { class: 'ht4-sl' }, OS.icon('monitor', 16), '明るさ'), bright),
         h('div', { class: 'ht4-ccfoot' }, htui.avatar(u, 28), h('b', null, htui.user),
@@ -397,6 +423,21 @@
         b.append(h('div', { class: 'bw-title' }, OS.name + ' ' + OS.version),
           pct != null ? h('div', { class: 'bw-meter', role: 'meter', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': 'ディスクの使用率' }, h('i', { style: 'width:' + pct + '%' })) : null,
           h('dl', { class: 'bw-dl' }, rows.map(r => [h('dt', null, r[0]), h('dd', null, r[1])])));
+      } else if (wd.type === 'seg7') {
+        const secs = wd.secs !== false, h12 = !!wd.h12;
+        if (!el._s7 || el._s7k !== String(secs)) {
+          b.textContent = '';
+          const face = h('div', { class: 's7-face', html: seg7Svg(secs) });
+          el._s7 = face; el._s7k = String(secs);
+          el._s7date = h('div', { class: 's7-date' });
+          b.append(face, el._s7date);
+        }
+        el.style.setProperty('--seg', (SEG7_COLORS[wd.color] || SEG7_COLORS.red)[0]);
+        let H = d.getHours(); const ampm = H < 12 ? 'AM' : 'PM'; if (h12) H = H % 12 || 12;
+        const txt = (h12 ? String(H).padStart(2, ' ') : pad(H)) + pad(d.getMinutes()) + pad(d.getSeconds());
+        el._s7.querySelectorAll('.s7d').forEach(g => { const on = SEG7_DIG[txt[+g.dataset.i]] || ''; g.querySelectorAll('polygon').forEach(p => p.classList.toggle('on', on.includes(p.dataset.s))); });
+        el._s7.querySelector('.s7c').classList.toggle('on', d.getSeconds() % 2 === 0 || !secs);
+        el._s7date.textContent = d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()) + ' ' + ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][d.getDay()] + (h12 ? '  ' + ampm : '');
       } else if (wd.type === 'note') {
         if (b.firstChild) return;
         const ta = h('textarea', { class: 'bw-ta', placeholder: 'メモを書けます', 'aria-label': '付箋', spellcheck: 'false' });
@@ -411,7 +452,10 @@
       const wEl = e.target.closest('.bw[data-wid]');
       if (wEl && !e.target.closest('textarea')) {
         const self = this, def = WIDGETS[wEl._wd.type];
-        return [{ head: def.name }, { label: 'このウィジェットを片付ける', icon: 'x', act: () => { self.saveWidgets(self.widgetList().filter(o => o.id !== wEl.dataset.wid)); self.drawWidgets(); } }];
+        const upd = patch => { self.saveWidgets(self.widgetList().map(o => o.id === wEl.dataset.wid ? Object.assign({}, o, patch) : o)); self.drawWidgets(); };
+        const extra = wEl._wd.type === 'seg7' ? [{ head: '色' }].concat(Object.keys(SEG7_COLORS).map(c => ({ label: ((wEl._wd.color || 'red') === c ? '● ' : '　') + SEG7_COLORS[c][1], act: () => upd({ color: c }) })), [{ sep: true },
+          { label: (wEl._wd.secs !== false ? '✓ ' : '　') + '秒を表示', act: () => upd({ secs: wEl._wd.secs === false }) }, { label: (wEl._wd.h12 ? '✓ ' : '　') + '12 時間表示', act: () => upd({ h12: !wEl._wd.h12 }) }, { sep: true }]) : [];
+        return [{ head: def.name }].concat(extra, [{ label: 'このウィジェットを片付ける', icon: 'x', act: () => { self.saveWidgets(self.widgetList().filter(o => o.id !== wEl.dataset.wid)); self.drawWidgets(); } }]);
       }
       const b = e.target.closest('.ht4-dk[data-app]');
       if (b) return appItems(b.dataset.app, id => htui.openPinned(id)).concat({ sep: true }, this.posItems());
@@ -562,21 +606,16 @@
       const k = htui.kit;
       const q = h('input', { class: 'ht3-lpq', id: 'ht3-lpq', placeholder: 'アプリを検索', 'aria-label': 'アプリを検索', autocomplete: 'off', spellcheck: 'false' });
       const grid = h('div', { class: 'ht3-lpgrid', role: 'list' });
-      const fillG = () => {
-        grid.textContent = '';
-        const t = q.value.trim().toLowerCase();
-        const list = k.apps().filter(a => !t || (a.name + ' ' + (a.desc || '') + ' ' + a.id).toLowerCase().includes(t));
-        list.forEach((a, i) => grid.append(h('button', { class: 'ht3-lpapp', type: 'button', role: 'listitem', title: a.desc || a.name, style: '--i:' + Math.min(i, 30), onclick: () => { close(); k.run(a.id); } },
-          k.appIcon(a, 34), h('span', null, a.name), htui.pins.has(a.id) ? h('i', { class: 'ht3-lppin', 'aria-label': '固定済み' }, OS.icon('pin', 10)) : null)));
-        if (!list.length) grid.append(h('p', { class: 'ht3-lpempty' }, '見つかりませんでした'));
-      };
+      // 9.1: ドラッグで並べ替え、アプリの上に重ねるとフォルダ（~/.config/htuisdk/launchpad/structure.json）
+      const ag = k.appGrid({ grid: grid, cls: 'ht3-lpapp', size: 34, stagger: true, pinMark: 'ht3-lppin', launch: id => { close(); k.run(id); }, empty: () => h('p', { class: 'ht3-lpempty' }, '見つかりませんでした') });
+      const fillG = () => ag.fill(q.value);
       const lp = h('div', { class: 'ht3-lp', role: 'dialog', 'aria-label': 'すべてのアプリ' }, h('label', { class: 'ht3-lpbox' }, OS.icon('search', 16), q), grid);
-      const esc = e => { if (e.key === 'Escape' && !htui.el.querySelector('.menu:not(.leaving)')) { e.preventDefault(); e.stopPropagation(); if (q.value) { q.value = ''; fillG(); } else close(); } };
+      const esc = e => { if (e.key === 'Escape' && !htui.el.querySelector('.menu:not(.leaving)')) { e.preventDefault(); e.stopPropagation(); if (ag.folderOpen) ag.closeFolder(); else if (q.value) { q.value = ''; fillG(); } else close(); } };
       function close() { document.removeEventListener('keydown', esc, true); htui.leave(lp); }
       lp._close = close;
       lp.addEventListener('click', e => { if (e.target === lp || e.target === grid) close(); });
       q.addEventListener('input', fillG);
-      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = grid.querySelector('.ht3-lpapp'); if (b) b.click(); } });
+      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = grid.querySelector('.ht3-lpapp[data-app]'); if (b) b.click(); } });
       document.addEventListener('keydown', esc, true);
       fillG();
       htui.el.append(lp);
@@ -897,7 +936,7 @@
         const c = a.name.charAt(0).toUpperCase(), grp = /[A-Z]/.test(c) ? c : 'あ';
         if (grp !== last && !t) { this.alist.append(h('button', { class: 'w8-letter', type: 'button', 'data-letter': grp, onclick: () => { if (OS.uiMode === 'phone') this.jumpGrid(); } }, grp)); last = grp; }
         this.alist.append(h('button', { class: 'w8-aitem', type: 'button', title: a.desc || a.name, onclick: () => this.launch(a.id) },
-          h('span', { class: 'w8-aico', style: 'background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, 20)), h('span', null, a.name)));
+          OS.appIconSrc(a) ? h('span', { class: 'w8-aico img' }, h('img', { src: OS.appIconSrc(a), alt: '', draggable: 'false' })) : h('span', { class: 'w8-aico', style: 'background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, 20)), h('span', null, a.name)));
       });
     },
 
@@ -1012,12 +1051,12 @@
       const me = OS.users.get(htui.user), k = htui.kit;
       const q = h('input', { class: 'inp sm-search', id: 'sm-search', placeholder: 'アプリを検索', 'aria-label': 'アプリを検索', autocomplete: 'off' });
       const grid = h('div', { class: 'sm-grid' }), label = h('div', { class: 'sm-label' }, 'すべてのアプリ');
+      const smGrid = k.appGrid({ grid: grid, cls: 'sm-app', size: 22, launch: id => { close(); k.run(id); }, empty: () => h('p', { class: 'sm-none' }, '見つかりませんでした') });
       const fill = () => {
         const t = q.value.trim().toLowerCase();
         const list = k.apps().filter(a => !t || (a.name + ' ' + (a.desc || '') + ' ' + a.id).toLowerCase().includes(t));
-        grid.textContent = ''; label.textContent = t ? '検索結果' : 'すべてのアプリ';
-        if (!list.length) grid.append(h('p', { class: 'sm-none' }, '見つかりませんでした'));
-        list.forEach(a => grid.append(h('button', { class: 'sm-app', type: 'button', title: a.desc || a.name, onclick: () => { close(); k.run(a.id); } }, k.appIcon(a, 22), h('span', null, a.name))));
+        label.textContent = t ? '検索結果' : 'すべてのアプリ';
+        smGrid.fill(q.value); // 9.1: 並べ替えとフォルダ
         return list;
       };
       q.addEventListener('input', fill);
@@ -1172,11 +1211,9 @@
       function fillApps() {
         area.textContent = '';
         const t = q.value.trim().toLowerCase();
-        const list = k.apps().filter(a => !t || (a.name + ' ' + (a.desc || '') + ' ' + a.id).toLowerCase().includes(t));
         const g = h('div', { class: 'gn-apps' });
-        list.forEach(a => g.append(h('button', { class: 'gn-appbtn', type: 'button', title: a.desc || a.name, onclick: () => { close(); k.run(a.id); } }, k.appIcon(a, 34), h('span', null, a.name))));
-        if (!list.length) g.append(h('p', { class: 'gn-empty' }, '見つかりませんでした'));
         area.append(g);
+        k.appGrid({ grid: g, cls: 'gn-appbtn', size: 34, root: area, launch: id => { close(); k.run(id); }, empty: () => h('p', { class: 'gn-empty' }, '見つかりませんでした') }).fill(t); // 9.1
       }
       function layout() {
         if (closing) return;
@@ -1342,7 +1379,7 @@
   //   タブレット: iPadOS 風 / スマートフォン: iOS 風
   //     ホーム画面とドック、アプリは全画面。下のホームバーを上へスワイプでホーム、上へスワイプして止めるとアプリスイッチャー、
   //     ホームバーを左右にスワイプでアプリの切り替え。上端の右側から下へコントロールセンター、左側から下へ通知センター。ホーム画面を下へスワイプで検索
-  const MAC_DOCK = ['hfile', 'hbrowser', 'hedit', 'terminal', 'hplayer', 'hcalc', 'settings'];
+  const MAC_DOCK = ['hfile', 'hbrowser', 'hedit', 'terminal', 'hplayer', 'hcalculator', 'settings'];
   const IOS_DOCK = { phone: ['hbrowser', 'hfile', 'hedit', 'settings'], tablet: ['hbrowser', 'hfile', 'hedit', 'terminal', 'hplayer', 'settings'] };
   const appName = w => (w && OS.apps[w.app] ? OS.apps[w.app].name : 'hFile');
   const glyph = (d, size) => h('span', { class: 'ico', 'aria-hidden': 'true', html: '<svg width="' + (size || 16) + '" height="' + (size || 16) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>' });
@@ -1353,7 +1390,7 @@
   const G_LP = '<rect x="3" y="3" width="5" height="5" rx="1.2"/><rect x="9.5" y="3" width="5" height="5" rx="1.2"/><rect x="16" y="3" width="5" height="5" rx="1.2"/><rect x="3" y="9.5" width="5" height="5" rx="1.2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2"/><rect x="16" y="9.5" width="5" height="5" rx="1.2"/><rect x="3" y="16" width="5" height="5" rx="1.2"/><rect x="9.5" y="16" width="5" height="5" rx="1.2"/><rect x="16" y="16" width="5" height="5" rx="1.2"/>';
 
   OS.registerSession({
-    id: 'mac', pins: ['hfile', 'hbrowser', 'hedit', 'terminal', 'hplayer', 'hcalc', 'settings'], pinWhere: 'Dock', name: 'hAqua（macOS 風）', desc: '上にメニューバー、下に拡大するドック、左上に信号機のボタン。Launchpad・Mission Control・Spotlight もあります。タブレットでは iPadOS 風、スマートフォンでは iOS 風のホーム画面とジェスチャーになります。',
+    id: 'mac', pins: ['hfile', 'hbrowser', 'hedit', 'terminal', 'hplayer', 'hcalculator', 'settings'], pinWhere: 'Dock', name: 'hAqua（macOS 風）', desc: '上にメニューバー、下に拡大するドック、左上に信号機のボタン。Launchpad・Mission Control・Spotlight もあります。タブレットでは iPadOS 風、スマートフォンでは iOS 風のホーム画面とジェスチャーになります。',
     build(k) {
       const self = this, el = htui.el;
       // ---- メニューバー（デスクトップ）
@@ -1427,7 +1464,8 @@
       const tile = a => h('button', { class: 'ios-app', type: 'button', title: a.desc || a.name, 'data-app': a.id, onclick: () => self.openApp(a.id) }, k.appIcon(a, 30), h('span', null, a.name));
       const dockIds = (IOS_DOCK[OS.uiMode] || IOS_DOCK.phone).filter(id => OS.apps[id]);
       this.grid.textContent = ''; this.iosDock.textContent = '';
-      k.apps().filter(a => OS.uiMode !== 'phone' || !dockIds.includes(a.id)).forEach((a, i) => { const t = tile(a); t.style.setProperty('--i', i); this.grid.append(t); });
+      // 9.1: ホーム画面も並べ替えとフォルダ（長押しで動かす）
+      k.appGrid({ grid: this.grid, cls: 'ios-app', size: 30, stagger: true, root: this.home, filter: a => OS.uiMode !== 'phone' || !dockIds.includes(a.id), launch: id => self.openApp(id) }).fill('');
       dockIds.forEach(id => this.iosDock.append(tile(OS.apps[id])));
       if (OS.uiMode === 'tablet') {
         const recent = byZ().map(w => w.app).filter((id, i, l) => OS.apps[id] && !dockIds.includes(id) && l.indexOf(id) === i).slice(0, 3);
@@ -1629,13 +1667,10 @@
       const k = htui.kit;
       const q = h('input', { class: 'mc-lq', id: 'mc-lq', placeholder: '検索', 'aria-label': 'アプリを検索', autocomplete: 'off' });
       const grid = h('div', { class: 'mc-lgrid' });
-      const fill = () => {
-        const t = q.value.trim().toLowerCase(); grid.textContent = '';
-        k.apps().filter(a => !t || (a.name + ' ' + (a.desc || '') + ' ' + a.id).toLowerCase().includes(t)).forEach((a, i) =>
-          grid.append(h('button', { class: 'mc-lapp', type: 'button', title: a.desc || a.name, style: '--i:' + i, onclick: () => { close(); this.openApp(a.id); } }, k.appIcon(a, 40), h('span', null, a.name))));
-      };
+      const ag = k.appGrid({ grid: grid, cls: 'mc-lapp', size: 40, stagger: true, launch: id => { close(); this.openApp(id); } }); // 9.1
+      const fill = () => ag.fill(q.value);
       q.addEventListener('input', fill);
-      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = grid.querySelector('.mc-lapp'); if (b) b.click(); } });
+      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = grid.querySelector('.mc-lapp[data-app]'); if (b) b.click(); } if (e.key === 'Escape' && ag.folderOpen) { e.preventDefault(); e.stopPropagation(); ag.closeFolder(); } });
       const lp = h('div', { class: 'mc-lpad', role: 'dialog', 'aria-label': 'Launchpad' }, h('div', { class: 'mc-lbg' }), h('div', { class: 'mc-lsearch' }, OS.icon('search', 15), q), grid);
       lp.style.setProperty('--wall', htui.el.style.background);
       lp.addEventListener('click', e => { if (e.target === lp || e.target === grid || e.target.classList.contains('mc-lbg')) close(); });
@@ -1926,14 +1961,10 @@
       const k = htui.kit, self = this;
       const list = h('div', { class: 'ad-dgrid' });
       const q = h('input', { class: 'inp ad-dq', id: 'ad-dq', placeholder: 'アプリを検索', 'aria-label': 'アプリを検索', autocomplete: 'off', spellcheck: 'false' });
-      const fill = () => {
-        const t = q.value.trim().toLowerCase(); list.textContent = '';
-        const apps = k.apps().filter(a => !t || (a.name + ' ' + a.id + ' ' + (a.desc || '')).toLowerCase().includes(t)).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-        if (!apps.length) list.append(h('p', { class: 'ad-empty' }, '見つかりません'));
-        apps.forEach(a => list.append(h('button', { class: 'ad-app', type: 'button', title: a.desc || a.name, 'data-app': a.id, onclick: () => { close(); self.openApp(a.id); } }, k.appIcon(a, 26), h('span', null, a.name))));
-      };
+      const ag = k.appGrid({ grid: list, cls: 'ad-app', size: 26, launch: id => { close(); self.openApp(id); }, empty: () => h('p', { class: 'ad-empty' }, '見つかりません') }); // 9.1
+      const fill = () => ag.fill(q.value);
       q.addEventListener('input', fill);
-      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = list.querySelector('.ad-app'); if (b) b.click(); } });
+      q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const b = list.querySelector('.ad-app[data-app]'); if (b) b.click(); } });
       const box = h('div', { class: 'ad-drawer', role: 'dialog', 'aria-label': 'すべてのアプリ' }, h('div', { class: 'ad-grip', 'aria-hidden': 'true' }), h('div', { class: 'ad-dsearch' }, OS.icon('search', 18), q), list);
       // いちばん上までスクロールしているときに下へ引くと閉じる
       swipe(box, (dx, dy) => { if (dy > 80 && list.scrollTop <= 0 && Math.abs(dy) > Math.abs(dx)) close(); else return false; });

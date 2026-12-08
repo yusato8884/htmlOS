@@ -377,7 +377,18 @@
           if (!args[li + 1]) throw new Error('< のあとにファイル名がありません');
           data = this.fs.read(this.abs(args[li + 1])); args.splice(li, 2);
         }
-        if (last) {
+        // 2> ファイル・2>> ファイル（エラーをファイルへ）、&> ファイル（出力とエラーの両方）。9.0
+        let errRedir = null;
+        for (let k = 0; k < args.length; k++) {
+          const m = /^(2>>?|&>>?)(.*)$/.exec(args[k]);
+          if (!m) continue;
+          const file = m[2] || args[k + 1];
+          if (!file) throw new Error(m[1] + ' のあとにファイル名がありません');
+          errRedir = { append: m[1].endsWith('>>'), file: file, both: m[1][0] === '&' };
+          args.splice(k, m[2] ? 1 : 2); k--;
+        }
+        if (errRedir && errRedir.both && last) redir = { append: errRedir.append, file: errRedir.file };
+        if (last && !redir) {
           const ri = args.findIndex(a => a === '>' || a === '>>');
           if (ri >= 0) { redir = { append: args[ri] === '>>', file: args[ri + 1] }; args = args.slice(0, ri); if (!redir.file) throw new Error('リダイレクト先のファイル名がありません'); }
         }
@@ -386,6 +397,14 @@
         if (cap) tty.capture = [];
         this.stdin = data; result = undefined;
         try { result = await this.env[sg.name](...args); }
+        catch (err) {
+          if (!errRedir) throw err;
+          // エラーはファイルに書いて、続ける（$? は 1）
+          const msg = (err && err.message || String(err)) + '\n', dest = this.abs(errRedir.file), dst = this.fs.exists(dest) ? fs0.stat(dest) : null;
+          if (errRedir.both && tty.capture) tty.capture.push(msg);
+          else this.fs.write(dest, (errRedir.append && dst && !dst.x ? this.fs.read(dest) : '') + msg);
+          this.exitCode = 1; this.status = 1; result = undefined;
+        }
         finally {
           this.stdin = null;
           if (cap) { const c = tty.capture ? tty.capture.join('') : ''; tty.capture = cap0; const f = result === undefined ? '' : this.format(result); data = c + f + (f && !f.endsWith('\n') ? '\n' : ''); }
@@ -757,10 +776,10 @@
       const unameStr = () => OS.name + ' ' + OS.version + ' [' + OS.htui.sdk.full + '] (' + (OS.store.ram ? 'ramdisk' : OS.store.disk ? 'hdd1' : OS.store.idb ? 'hdd2' : 'localstorage') + ') ' + navigator.userAgent;
       def('uname', 'uname', 'システム情報', unameStr);
       // htosver（6.2.0）: htmlOS のバージョン情報。GUI（デスクトップ）では設定の「システム」を開き（6.2.3）、
-      // CUI ではアスキーアートのロゴと文字で出す。-t で GUI でも文字で。中身は OS.about（/sys/apps/06-about.js）
+      // CUI ではアスキーアートのロゴと文字で出す。-t で GUI でも文字で。中身は OS.about（/sys/apps/06-about.htapp）
       def('htosver', 'htosver [-t]', 'htmlOS のバージョン情報（GUI では設定の「システム」を開く。-t で文字だけ）', (...a) => {
         const g = getopts(a).o, ab = OS.about;
-        if (!ab) throw new Error('htosver: バージョン情報（/sys/apps/06-about.js）が読み込まれていません');
+        if (!ab) throw new Error('htosver: バージョン情報（/sys/apps/06-about.htapp）が読み込まれていません');
         if (OS.htui.running && OS.htui.user && OS.apps.settings && !g.t) {
           const w = OS.htui.wins.find(x => x.app === 'settings' && !x.closed && x.showPage);
           if (w) { w.showPage('system'); w.focus(); } else OS.launch('settings', 'system');
@@ -888,7 +907,10 @@
       def('settings', 'settings', '設定アプリ', () => { OS.launch('settings'); });
 
       def('htask', 'htask', 'タスクマネージャ', () => { OS.launch('htask'); });
-      def('hcalc', 'hcalc', '電卓', () => { OS.launch('hcalc'); });
+      def('hcalculator', 'hcalculator', '電卓', () => { OS.launch('hcalculator'); });
+      def('hcalc', 'hcalc [ファイル]', '表計算（hOffice。.xlsx・.csv）', p => { OS.launch('hcalc', p == null ? null : A(p)); });
+      def('hwriter', 'hwriter [ファイル]', 'ワープロ（hOffice。.docx）', p => { OS.launch('hwriter', p == null ? null : A(p)); });
+      def('himpress', 'himpress [ファイル]', 'プレゼンテーション（hOffice。.pptx）', p => { OS.launch('himpress', p == null ? null : A(p)); });
       def('hpaint', 'hpaint [画像]', 'お絵かき', p => { OS.launch('hpaint', p == null ? null : A(p)); });
       def('hstore', 'hstore', 'パッケージマネージャ', () => { OS.launch('hstore'); });
       def('hbackup', 'hbackup', 'バックアップ', () => { OS.launch('hbackup'); });
@@ -901,8 +923,8 @@
       def('hreversi', 'hreversi', 'リバーシ（CPU・二人で対戦）', () => { OS.launch('hreversi'); });
       def('harchive', 'harchive [アーカイブ]', 'アーカイブマネージャー（ZIP・tar・tar.gz・gz を開く・作る・展開する）', p => { OS.launch('harchive', p == null ? null : A(p)); });
       def('hclock', 'hclock [alarm|timer|stopwatch|world]', '時計（アラーム・タイマー・ストップウォッチ・世界時計）', tab => { OS.launch('hclock', tab ? { tab: String(tab) } : null); });
-      // hClock（7.3）: timer / alarm。中身は OS.clock（/sys/apps/71-hclock.js）、鳴らすのは hclock.service（そのユーザーがデスクトップにログインしているとき）
-      const CK = () => { if (!OS.clock) throw new Error('hClock（/sys/apps/71-hclock.js）が読み込まれていません'); return OS.clock; };
+      // hClock（7.3）: timer / alarm。中身は OS.clock（/sys/apps/71-hclock.htapp）、鳴らすのは hclock.service（そのユーザーがデスクトップにログインしているとき）
+      const CK = () => { if (!OS.clock) throw new Error('hClock（/sys/apps/71-hclock.htapp）が読み込まれていません'); return OS.clock; };
       const ckWarn = () => OS.htui && OS.htui.running && OS.htui.user === self.user ? '' : '\n（いまはデスクトップにログインしていないので、' + self.user + ' でログインしているあいだに鳴ります）';
       const ckTime = t => new Date(t).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
       def('timer', 'timer [時間 [名前]] | timer pause|resume|reset|stop 番号', 'タイマー（例: timer 3m カップ麺）。何も付けないと一覧', (...a) => {
@@ -1080,7 +1102,7 @@
                 if (r.ok) { scr.close(); setTimeout(() => OS.htui.switchSession(m.id), 200); return 'quit'; }
               } else sayLog(S.run(fs, p, {}));
             } else if (act === 'install') {
-              if (!(await confirm(m.name + ' ▸ インストール', m.id + '.js を /apps にインストールします。再起動しても使えるようになります。', 'インストール'))) continue;
+              if (!(await confirm(m.name + ' ▸ インストール', S.pkgId(p) + '.htapp を /apps にインストールします。再起動しても使えるようになります。', 'インストール'))) continue;
               let who = self.user;
               if (!self.root) {
                 const pw = await input(m.name + ' ▸ インストール', 'root のパスワード:', { mask: true });
@@ -1088,7 +1110,7 @@
                 if (!(await users.verify('root', pw))) { say('✗ 認証に失敗しました', 'err'); continue; }
                 who = 'root';
               }
-              try { sayLog(S.install(fs, p, who)); } catch (e) { say('✗ ' + e.message, 'err'); }
+              try { sayLog(await S.install(fs, p, who)); } catch (e) { say('✗ ' + e.message, 'err'); }
             } else if (act === 'files') await files(p);
             else if (act === 'settings') await settings(p);
             else if (act === 'gui') { try { OS.launch('hstudio', p.dir); say('GUI 版で開きました', 'dim'); } catch (e) { say('✗ ' + e.message, 'err'); } }
@@ -1116,7 +1138,7 @@
       }
       // HTUi Studio の CLI 版（GUI 版と同じ OS.studio を使う）。引数なしで TUI、サブコマンドはスクリプトからも使える
       def('hstudio', 'hstudio [tui [プロジェクト]] / new app|cmd|de 名前 / list / build / run / install / open [プロジェクト]', 'HTUi Studio（アプリ・コマンド・デスクトップ環境を作る）。引数なしで矢印キーで操作する TUI', async (sub, ...a) => {
-        if (!OS.studio) { try { OS.loadFile('/sys/apps/24-hstudio.js'); } catch (e) { /* 下で知らせる */ } }
+        if (!OS.studio) { try { await OS.loadSysApp('24-hstudio'); } catch (e) { /* 下で知らせる */ } }
         const S = OS.studio;
         if (!S) throw new Error('HTUi Studio が見つかりません');
         const usage = ['使い方: hstudio            矢印キー・Enter・Esc で操作する TUI を開く',
@@ -1172,7 +1194,7 @@
             if (!(await users.verify('root', await tty.read('root のパスワード: ', { mask: true })))) throw new Error('認証に失敗しました');
             who = 'root';
           }
-          show(S.install(fs, p, who)); return;
+          show(await S.install(fs, p, who)); return;
         }
         if (sub === 'open') {
           let d = null;
@@ -1184,37 +1206,43 @@
       alias('studio', 'hstudio');
       def('apps', 'apps', 'アプリ一覧（ID）', () => Object.values(OS.apps).map(a => a.id.padEnd(12) + a.name + (a.pkg ? '  [' + a.pkg + ']' : '')).join('\n'));
       def('launch', 'launch アプリID [引数]', 'アプリを起動', (id, arg) => { if (!id) throw new Error('アプリIDを指定してください（apps で一覧）'); OS.launch(id, arg); });
-      def('pkg', 'pkg list|install|remove|search|get|update', 'パッケージ管理: pkg install ファイルかURL / pkg remove 名前.js / pkg search [語]（hStore を探す）/ pkg get ID（hStore から入れる）/ pkg update [ID]', async (sub, target) => {
+      def('pkg', 'pkg list|install|remove|search|get|update', 'パッケージ管理: pkg install ファイルかURL（.htapp か .js）/ pkg remove ID [--purge] / pkg search [語]（hStore を探す）/ pkg get ID（hStore から入れる）/ pkg update [ID]', async (sub, target, ...a) => {
         if (!sub || sub === 'list') { const l = OS.pkg.list(); return l.length ? l.join('\n') : 'パッケージは入っていません'; }
         // hStore のストア（8.0）
         if (sub === 'search') {
-          if (!OS.store) throw new Error('hStore がありません');
-          const q = String(target || '').toLowerCase(), d = OS.store.installed();
-          const l = (await OS.store.catalog(true)).filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
-          return l.length ? l.map(a => a.id + '  ' + a.version + (d[a.id] ? (OS.store.cmpVer(d[a.id].version, a.version) < 0 ? '  [更新あり ' + d[a.id].version + ']' : '  [インストール済み]') : '') + '\n    ' + a.name + ' — ' + (a.desc || '')).join('\n') : '見つかりませんでした';
+          if (!OS.hstore) throw new Error('hStore がありません');
+          const q = String(target || '').toLowerCase(), d = OS.hstore.installed();
+          const l = (await OS.hstore.catalog(true)).filter(a => !q || [a.name, a.desc, a.id, a.author].join(' ').toLowerCase().includes(q));
+          return l.length ? l.map(a => a.id + '  ' + a.version + (d[a.id] ? (OS.hstore.cmpVer(d[a.id].version, a.version) < 0 ? '  [更新あり ' + d[a.id].version + ']' : '  [インストール済み]') : '') + '\n    ' + a.name + ' — ' + (a.desc || '')).join('\n') : '見つかりませんでした';
         }
         if (sub === 'get' || sub === 'update') {
-          if (!OS.store) throw new Error('hStore がありません');
-          const c = await OS.store.catalog(true);
-          const ids = sub === 'update' && !target ? (await OS.store.updates(true)).map(a => a.id) : [target];
+          if (!OS.hstore) throw new Error('hStore がありません');
+          const c = await OS.hstore.catalog(true);
+          const ids = sub === 'update' && !target ? (await OS.hstore.updates(true)).map(a => a.id) : [target];
           if (!ids.length || ids[0] == null) return sub === 'update' ? '更新はありません' : 'pkg get ID（pkg search で探せます）';
           const out = [];
           for (const id of ids) {
             const a = c.find(x => x.id === id);
             if (!a) throw new Error(id + ': hStore にそのアプリはありません（pkg search で探せます）');
-            out.push((sub === 'update' ? '更新しました: ' : 'インストールしました: ') + await OS.store.install(a, self.user) + '（' + a.name + ' ' + a.version + '）');
+            out.push((sub === 'update' ? '更新しました: ' : 'インストールしました: ') + await OS.hstore.install(a, self.user) + '（' + a.name + ' ' + a.version + '）');
           }
           return out.join('\n');
         }
         if (!target) throw new Error('pkg ' + sub + ' の対象を指定してください');
         if (sub === 'install') {
-          let code, name;
-          if (/^https?:\/\//.test(target)) { code = await (await OS.net.get(target)).text(); name = decodeURIComponent(new URL(target).pathname.split('/').pop()) || 'package.js'; }
-          else { code = fs.read(A(target)); name = path.base(A(target)); }
-          return 'インストールしました: ' + OS.pkg.install(name, code, self.user);
+          // 9.2: .htapp（ZIP）か .js（.htapp に包んで入れる）
+          let data, name;
+          if (/^https?:\/\//.test(target)) {
+            const r = await OS.net.get(target); name = decodeURIComponent(new URL(target).pathname.split('/').pop()) || 'package.htapp';
+            data = /\.htapp$/i.test(name) ? new Uint8Array(await r.arrayBuffer()) : await r.text();
+          } else { const c = fs.read(A(target)); name = path.base(A(target)); data = /^data:/.test(c) ? OS.htapp.bytes(c) : c; }
+          return 'インストールしました: ' + await OS.pkg.install(name, data, self.user);
         }
-        if (sub === 'remove') { const n = target.endsWith('.js') ? target : target + '.js'; OS.pkg.remove(n, self.user); if (OS.store) OS.store.forget(n); return '削除しました: ' + target; }
-        throw new Error('pkg list | install ファイルかURL | remove 名前 | search [語] | get ID | update [ID]');
+        if (sub === 'remove') {
+          const purge = a.includes('--purge'), n = /\.htapp$/.test(target) ? target : target + '.htapp';
+          OS.pkg.remove(n, self.user, { purge: purge }); if (OS.hstore) OS.hstore.forget(n); return '削除しました: ' + target + (purge ? '（/etc/htapp のデータも）' : '');
+        }
+        throw new Error('pkg list | install ファイルかURL | remove ID [--purge] | search [語] | get ID | update [ID]');
       });
 
       def('notify', 'notify タイトル [本文]', 'HTUi に通知を出す', (title, ...body) => {

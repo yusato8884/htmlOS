@@ -1,4 +1,4 @@
-/* hCalc — 電卓（10進・16進・2進、ビット演算つき）
+/* hCalculator — 電卓（10進・16進・2進、ビット演算つき）。9.0 で hCalc から名前を変えました（hCalc は表計算になりました）
    式は JavaScript の書き方です: 0xFF & 0b1010、2 ** 10、(3 + 4) * 5 など */
 (function () {
   const OS = window.OS, h = OS.h;
@@ -18,9 +18,9 @@
     return v;
   }
   OS.registerApp({
-    id: 'hcalc', name: 'hCalc', icon: 'calc', color: '#2190a4', desc: '電卓',
+    id: 'hcalculator', name: 'hCalculator', icon: 'calc', color: '#2190a4', desc: '電卓（16進・2進・ビット演算）',
     launch(arg) {
-      const win = OS.htui.open({ title: 'hCalc', icon: 'calc', w: 330, h: 500, app: 'hcalc' });
+      const win = OS.htui.open({ title: 'hCalculator', icon: 'calc', w: 330, h: 500, app: 'hcalculator' });
       const expr = h('input', { class: 'inp hc-expr', id: 'hc-expr-' + win.pid, spellcheck: 'false', autocomplete: 'off', placeholder: '式を入力', 'aria-label': '式' });
       const res = h('div', { class: 'hc-res', role: 'status' }, '0'), alt = h('dl', { class: 'hc-alt' }), hist = h('div', { class: 'hc-hist' });
       const keys = h('div', { class: 'hc-keys' });

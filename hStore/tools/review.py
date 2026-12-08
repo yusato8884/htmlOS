@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""hStore の審査ツール（htmlOS 8.0）
+"""hStore の審査ツール（htmlOS 8.0・アイコンの審査は 9.2 / HTUi SDK 4.1）
 
   python3 hStore/tools/review.py check <フォルダ> [--owner <GitHubユーザー>]
-                                                         manifest.json と app.js を自動チェックする（結果を JSON で出す）
+                                                         manifest.json と app.js（とアイコンの画像）を自動チェックする（結果を JSON で出す）
   python3 hStore/tools/review.py issue <issue.json>      GitHub の申請 Issue（gh api repos/yusato8884/htmlOS/issues/N の JSON）から
                                                          manifest.json と app.js を取り出して <作業フォルダ>/<ID>/ に置き、check する
   python3 hStore/tools/review.py add <フォルダ> --owner <GitHubユーザー> --issue <番号>
@@ -26,6 +26,12 @@ PERMS = ['network', 'files', 'system']
 TYPES = {'app': 'registerApp', 'cmd': 'registerCommand', 'de': 'registerSession'}
 RESERVED = ('org.htmlos.', 'io.github.yusato8884.')  # 公式のアプリだけが使う
 MAX_SIZE = 200 * 1024
+# アプリのアイコン（SDK 4.1）: フォルダの icon.png / icon.webp / icon.jpg / icon.svg を manifest の iconImage に書く
+ICON_RE = re.compile(r'^icon\.(png|webp|jpg|svg)$')
+ICON_MAX = 100 * 1024
+ICON_MIN_PX, ICON_MAX_PX = 64, 1024
+SVG_BAD = re.compile(r'<script|<foreignObject|<iframe|<embed|<object|\son[a-z]+\s*=|javascript:|<!ENTITY|<\?xml-stylesheet|@import'
+                     r'''|(?:href|src)\s*=\s*["']?\s*(?!data:image/)(?:[a-z][\w+.-]*:|//)|url\(\s*["']?\s*(?:[a-z][\w+.-]*:|//)''', re.I)
 
 # 使ってはいけない書き方（エラー）
 FORBIDDEN = [
@@ -42,6 +48,9 @@ FORBIDDEN = [
     (r'localStorage\.clear\s*\(|indexedDB\.deleteDatabase\s*\(', 'ブラウザのデータを消すことはできません'),
     (r'(?i)coinhive|cryptonight|webminer|xmrig', '暗号資産のマイニングはできません'),
     (r'\b_0x[0-9a-f]{4,}\b', '難読化されたコードは受け付けません'),
+    # 9.2: アプリのデータは OS.appData（~/.htappdata/<ID>/・/etc/htapp/<ID>/）に保存する
+    (r'\b(localStorage|sessionStorage)\b|indexedDB\.open\s*\(', 'ブラウザのストレージ（localStorage・indexedDB）は使えません。アプリのデータは OS.appData（~/.htappdata/<ID>/）に保存してください'),
+    (r'''['"`][^'"`\n]*/\.config/''', 'アプリのデータを ~/.config に置くことはできません。OS.appData（~/.htappdata/<ID>/）に保存してください'),
 ]
 # 権限が要る書き方（manifest の permissions に書いてなければエラー）
 NEED = [
@@ -71,6 +80,98 @@ def system_names():
     return ids, names, cmds
 
 
+def image_size(data):
+    """PNG・JPEG・WebP の (種類, 幅, 高さ)。わからなければ (None, 0, 0)"""
+    import struct
+    if data[:8] == b'\x89PNG\r\n\x1a\n' and data[12:16] == b'IHDR':
+        w, h = struct.unpack('>II', data[16:24]); return 'png', w, h
+    if data[:3] == b'\xff\xd8\xff':
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xff:
+                i += 1; continue
+            mk = data[i + 1]
+            if mk in (0xd8, 0x01) or 0xd0 <= mk <= 0xd7:
+                i += 2; continue
+            ln = struct.unpack('>H', data[i + 2:i + 4])[0]
+            if mk in (0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf):
+                h, w = struct.unpack('>HH', data[i + 5:i + 9]); return 'jpg', w, h
+            i += 2 + ln
+        return 'jpg', 0, 0
+    if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
+        c = data[12:16]
+        if c == b'VP8 ':
+            w, h = struct.unpack('<HH', data[26:30]); return 'webp', w & 0x3fff, h & 0x3fff
+        if c == b'VP8L':
+            b0 = int.from_bytes(data[21:25], 'little'); return 'webp', (b0 & 0x3fff) + 1, ((b0 >> 14) & 0x3fff) + 1
+        if c == b'VP8X':
+            return 'webp', int.from_bytes(data[24:27], 'little') + 1, int.from_bytes(data[27:30], 'little') + 1
+        return 'webp', 0, 0
+    return None, 0, 0
+
+
+def standard_icons():
+    """標準のアプリの絵（src/sys/appicons.js）の SVG の部品。アプリごとに [部品, …]。そのまま使った申請を見つける"""
+    p = os.path.join(ROOT, 'src', 'sys', 'appicons.js')
+    try:
+        t = open(p, encoding='utf-8').read()
+    except Exception:
+        return []
+    out = []
+    for m in re.finditer(r"^\s{4}\w+: S\('#\w+', '#\w+',\s*((?:\"[^\"]*\"\s*\+?\s*)+)", t, re.M):
+        parts = [re.sub(r'\s+', '', x) for x in re.findall(r'"([^"]*)"', m.group(1))]
+        parts = [x for x in parts if len(x) >= 30]
+        if parts:
+            out.append(parts)
+    return out
+
+
+def check_icon(folder, name, typ):
+    """アイコンの画像を確かめる。(エラー, 注意) のリスト"""
+    errs, warns = [], []
+    if typ != 'app':
+        return ['アイコンの画像（iconImage）はアプリ（type: app）だけに付けられます'], []
+    if not isinstance(name, str) or not ICON_RE.match(name):
+        return ['iconImage は icon.png・icon.webp・icon.jpg・icon.svg のどれかにしてください'], []
+    p = os.path.join(folder, name)
+    if not os.path.isfile(p):
+        return ['iconImage の ' + name + ' がフォルダにありません'], []
+    data = open(p, 'rb').read()
+    if len(data) > ICON_MAX:
+        errs.append('アイコンは 100 KB までです（' + str(len(data) // 1024) + ' KB）')
+    ext = name.rsplit('.', 1)[1]
+    if ext == 'svg':
+        try:
+            t = data.decode('utf-8')
+        except UnicodeDecodeError:
+            return errs + ['アイコンの SVG は UTF-8 で保存してください'], warns
+        if not re.search(r'<svg[\s>]', t, re.I):
+            errs.append('アイコンの ' + name + ' は SVG ではありません')
+        if SVG_BAD.search(t):
+            errs.append('アイコンの SVG にスクリプト・イベント・外の参照（http: など）が入っています')
+        vb = re.search(r'viewBox\s*=\s*["\']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)', t, re.I)
+        if not vb:
+            errs.append('アイコンの SVG に viewBox がありません')
+        elif abs(float(vb.group(1)) - float(vb.group(2))) > 0.01 * float(vb.group(1)):
+            errs.append('アイコンは正方形にしてください（viewBox が ' + vb.group(1) + ' × ' + vb.group(2) + '）')
+        flat = re.sub(r'\s+', '', t)
+        if any(all(x in flat for x in parts) for parts in standard_icons()):
+            errs.append('htmlOS の標準のアプリのアイコンをそのまま使うことはできません')
+    else:
+        kind, w, h = image_size(data)
+        if kind != ext:
+            errs.append('アイコンの拡張子（.' + ext + '）と中身（' + (kind or '不明').upper() + '）が合っていません')
+        elif not w or not h:
+            errs.append('アイコンの画像の大きさを読めません（壊れている）')
+        elif w != h:
+            errs.append('アイコンは正方形にしてください（' + str(w) + ' × ' + str(h) + '）')
+        elif not ICON_MIN_PX <= w <= ICON_MAX_PX:
+            errs.append('アイコンは ' + str(ICON_MIN_PX) + '〜' + str(ICON_MAX_PX) + ' px にしてください（' + str(w) + ' px）')
+        elif w < 128:
+            warns.append('アイコンが ' + str(w) + ' px です。大きい画面ではぼやけるので 256 px 以上がおすすめです')
+    return errs, warns
+
+
 def load_index():
     p = os.path.join(STORE, 'index.json')
     try:
@@ -84,9 +185,9 @@ def check(folder, owner=None):
     errs, warns = [], []
     mf = os.path.join(folder, 'manifest.json')
     js = os.path.join(folder, 'app.js')
-    others = [f for f in os.listdir(folder) if f not in ('manifest.json', 'app.js', '.review.json')] if os.path.isdir(folder) else []
+    others = [f for f in os.listdir(folder) if f not in ('manifest.json', 'app.js', '.review.json') and not ICON_RE.match(f)] if os.path.isdir(folder) else []
     if others:
-        errs.append('フォルダには manifest.json と app.js 以外を入れられません: ' + ', '.join(others))
+        errs.append('フォルダには manifest.json・app.js・アイコン（icon.png など）以外を入れられません: ' + ', '.join(others))
     try:
         m = json.load(open(mf, encoding='utf-8'))
         if not isinstance(m, dict):
@@ -128,6 +229,18 @@ def check(folder, owner=None):
         perms = []
     if m.get('color') and not COLOR_RE.match(m['color']):
         warns.append('color は #RRGGBB の形にしてください（今は既定の色になります）')
+    # ---- アイコンの画像（SDK 4.1）
+    icons = [f for f in os.listdir(folder) if ICON_RE.match(f)] if os.path.isdir(folder) else []
+    icon_sha = None
+    if 'iconImage' in m:
+        e2, w2 = check_icon(folder, m.get('iconImage'), typ)
+        errs += e2; warns += w2
+        if not e2:
+            icon_sha = hashlib.sha256(open(os.path.join(folder, m['iconImage']), 'rb').read()).hexdigest()
+        if len(icons) > 1:
+            errs.append('アイコンの画像は 1 つだけにしてください: ' + ', '.join(icons))
+    elif icons:
+        errs.append('アイコンの画像（' + ', '.join(icons) + '）がありますが、manifest.json に iconImage がありません')
     sys_ids, sys_names, sys_cmds = system_names()
     if app in sys_ids or (typ == 'cmd' and app in sys_cmds):
         errs.append('app の ID「' + app + '」は htmlOS の標準と同じです')
@@ -169,8 +282,11 @@ def check(folder, owner=None):
             errs.append('app.js の文法エラー: ' + (r.stderr.strip().split('\n')[-1] if r.stderr else '不明'))
     else:
         warns.append('node がないので文法は確かめていません')
-    return {'ok': not errs, 'id': pid, 'errors': errs, 'warnings': warns, 'manifest': m,
-            'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+    r = {'ok': not errs, 'id': pid, 'errors': errs, 'warnings': warns, 'manifest': m,
+         'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+    if icon_sha:
+        r['iconSha256'] = icon_sha
+    return r
 
 
 def blocks(body):
@@ -199,7 +315,7 @@ def from_issue(issue_json, work):
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             for n in zf.namelist():
                 base = n.split('/')[-1]
-                if base in ('manifest.json', 'app.js') and not n.endswith('/'):
+                if (base in ('manifest.json', 'app.js') or ICON_RE.match(base)) and not n.endswith('/'):
                     open(os.path.join(tmp, base), 'wb').write(zf.read(n))
     r = check(tmp, owner)
     r['owner'] = owner
@@ -222,7 +338,10 @@ def add(folder, owner, issue):
     pid = r['manifest']['id']
     dest = os.path.join(STORE, pid)
     os.makedirs(dest, exist_ok=True)
-    for f in ('manifest.json', 'app.js'):
+    for f in os.listdir(dest):  # 前の版のアイコン（種類が変わったとき）
+        if ICON_RE.match(f):
+            os.remove(os.path.join(dest, f))
+    for f in ('manifest.json', 'app.js') + ((r['manifest']['iconImage'],) if r['manifest'].get('iconImage') else ()):
         shutil.copyfile(os.path.join(folder, f), os.path.join(dest, f))
     idx = load_index()
     old = next((a for a in idx.get('apps', []) if a.get('id') == pid), None)
@@ -248,6 +367,9 @@ def make_index():
             pass
         e = {k: m.get(k) for k in ('id', 'name', 'version', 'type', 'app', 'desc', 'author', 'license', 'icon', 'color', 'minOS')}
         e['permissions'] = m.get('permissions', [])
+        if m.get('iconImage') and os.path.isfile(os.path.join(p, m['iconImage'])):
+            e['iconImage'] = m['iconImage']
+            e['iconSha256'] = hashlib.sha256(open(os.path.join(p, m['iconImage']), 'rb').read()).hexdigest()
         e.update({'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'owner': rv.get('owner'), 'issue': rv.get('issue'),
                   'added': rv.get('added'), 'updated': datetime.date.today().isoformat() if not rv.get('updated') else rv['updated']})
         apps.append({k: v for k, v in e.items() if v is not None})
@@ -256,7 +378,7 @@ def make_index():
     # 中身が変わっていないアプリは updated をそのまま
     for a in apps:
         o = next((x for x in old.get('apps', []) if x.get('id') == a['id']), None)
-        if o and o.get('sha256') == a['sha256'] and o.get('updated'):
+        if o and o.get('sha256') == a['sha256'] and o.get('iconSha256') == a.get('iconSha256') and o.get('updated'):
             a['updated'] = o['updated']
     json.dump(idx, open(os.path.join(STORE, 'index.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     return idx

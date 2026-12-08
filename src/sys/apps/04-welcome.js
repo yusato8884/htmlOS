@@ -66,7 +66,7 @@
       async function tryLive() {
         if (busy) return; busy = true;
         const pg = progress('アプリを追加しています');
-        const total = OS.fs.list('/sys/apps').filter(n => n.endsWith('.js')).length - 6; let n = 0;
+        const total = OS.fs.list('/sys/apps').filter(n => n.endsWith('.htapp')).length - 6; let n = 0;
         pg.stat.textContent = 'Live 環境に必要なアプリを追加しています…';
         await OS.loadMoreApps(async name => { n++; pg.say('追加: ' + name, Math.min(95, n / Math.max(1, total) * 95)); await sleep(70); });
         try { if (!OS.users.get('live')) await OS.users.add('live', '', true); } catch (e) { pg.say('live ユーザーを作れませんでした: ' + e.message); }
@@ -83,6 +83,12 @@
       async function update() {
         const meta = BOOT.realMeta() || {};
         if (!(await ui().confirm('インストール済みの htmlOS ' + meta.version + (meta.build ? '（ビルド ' + meta.build + '）' : '') + ' を ' + BOOT.version + '（ビルド ' + BOOT.build + '）に更新します。ユーザー・ファイル・設定はそのまま残ります。', { ok: 'アップデート', title: 'アップデート' }))) return;
+        // 9.0: 更新の前に、今の状態をスナップショット（復元ポイント）にしておく。hBackup や snapshot restore で戻せる
+        if (OS.snapshot && BOOT.realStore) {
+          const pg = progress('復元ポイントを作っています');
+          try { pg.say('今の htmlOS ' + (meta.version || '') + ' をとっておいています…', 30); await OS.snapshot.create({ store: BOOT.realStore, auto: true, label: 'アップデート前（' + (meta.version || '?') + '）' }); pg.say('作りました', 100); }
+          catch (e) { if (!(await ui().confirm('復元ポイントを作れませんでした（' + e.message + '）。このままアップデートしますか?', { ok: 'アップデートする' }))) return; }
+        }
         await rewrite('アップデートしています', '更新しました。再起動すると htmlOS ' + BOOT.version + ' が起動します。');
       }
       async function rewrite(title, doneMsg) {

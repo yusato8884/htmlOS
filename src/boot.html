@@ -448,9 +448,12 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   var hdd2 = null; // HDD2 のストレージ（IndexedDB が使えなければ RAM ディスク。failed に理由）
 
   // ---- インストールメディアの中身
-  var media = {};
+  var media = {}, mediaBin = {};
   document.querySelectorAll('script[type="text/x-htmlos"]').forEach(function (s) {
-    media[s.getAttribute('data-path')] = s.textContent.replace(/^\n/, '');
+    var p = s.getAttribute('data-path'), bin = s.getAttribute('data-bin');
+    // 9.2: 標準のアプリ（.htapp）はバイナリ。base64 で入っているので data: URL にする
+    if (bin) { media[p] = 'data:' + bin + ';base64,' + s.textContent.replace(/\s+/g, ''); mediaBin[p] = 1; }
+    else media[p] = s.textContent.replace(/^\n/, '');
   });
 
   // ---- パスワードハッシュ
@@ -485,9 +488,13 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
     parts.forEach(function (s) { cur += '/' + s; if (store.get('f:' + cur) == null) put(cur, { t: 'd', m: Date.now(), o: 'root' }); });
   }
   function writeSys(log) {
+    // メディアにない古い /sys/apps のファイル（9.1 までの .js のアプリなど）を消す
+    store.keys('f:/sys/apps/').forEach(function (k) { if (!media[k.slice(2)]) { store.del(k); if (log) log('削除: ' + k.slice(2)); } });
     Object.keys(media).forEach(function (path) {
       mkdirp(path.slice(0, path.lastIndexOf('/')) || '/');
-      put(path, { t: 'f', c: media[path], m: Date.now(), o: 'root' });
+      var node = { t: 'f', c: media[path], m: Date.now(), o: 'root' };
+      if (mediaBin[path]) node.b = 1;
+      put(path, node);
       if (log) log('展開: ' + path + ' (' + media[path].length + ' 文字)');
     });
     var meta = getMeta() || { installedAt: Date.now() };
@@ -551,6 +558,13 @@ body{background:#000;color:#d6d8dc;font:14px/1.5 ui-monospace,"DejaVu Sans Mono"
   BOOT.realIsRam = function () { return realStore.ram; };
   // アップデート・システム修復: /sys をメディアの内容で書き直す（ユーザー・ファイル・設定は残る）
   BOOT.updateReal = function (log) { onReal(function () { writeSys(log); }); };
+  // インストール先のストレージを直接さわる（9.0: アップデートの前のスナップショット用）
+  BOOT.realStore = {
+    keys: function () { return onReal(function () { return store.keys(); }); },
+    get: function (k) { return onReal(function () { return store.get(k); }); },
+    set: function (k, v) { return onReal(function () { return store.set(k, v); }); },
+    del: function (k) { return onReal(function () { return store.del(k); }); }
+  };
   BOOT.realUsers = function () { return onReal(function () { try { return JSON.parse(JSON.parse(store.get('f:/etc/passwd')).c).map(function (u) { return { name: u.name, admin: !!u.admin, root: !!u.root }; }); } catch (e) { return []; } }); };
   // 管理者（admin / root）としてサインインできるかを確かめる（アンインストール用）
   // rootOnly のときは root だけを認める（パスワードのリセット用）

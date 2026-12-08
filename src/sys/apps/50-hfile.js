@@ -37,7 +37,7 @@
       let at = hddOk ? 8 : 7;
       if (OS.hdd3 && OS.hdd3.mounted) places.splice(at++, 0, ['HDD3', OS.hdd3.at, 'drive']);
       if (OS.raid && OS.raid.active) places.splice(at++, 0, ['RAID', OS.raid.at, 'raid']);
-      const placeBtns = places.map(p => { const b = h('button', { class: 'hf-place', type: 'button', title: p[1], onclick: () => go(p[1]) }, OS.icon(p[2], 16), h('span', null, p[0])); side.append(b); return b; });
+      const placeBtns = places.map(p => { const b = h('button', { class: 'hf-place', type: 'button', title: p[1], onclick: () => go(p[1]) }, OS.fileIconEl(p[1], true, 18), h('span', null, p[0])); side.append(b); return b; });
 
       const err = e => ui.alert(e.message);
       // HDD1 をつなぐ（pick なら別のフォルダを選び直す）。ボタンを押したときに呼ばれるので、そのままフォルダの選択や許可の確認を出せる
@@ -72,7 +72,7 @@
         const rows = names.filter(n => showHidden || !n.startsWith('.')).map(n => { const p = path.join(dir, n); return { n: n, p: p, d: OS.fs.isDir(p) }; }).sort((a, b) => (b.d - a.d) || a.n.localeCompare(b.n));
         if (!rows.length && lastSig !== null) grid.append(h('div', { class: 'hf-empty' }, inTrash ? 'ゴミ箱は空です' : 'このフォルダは空です'));
         rows.forEach(r => {
-          const b = h('button', { class: 'hf-item' + (r.d ? ' dir' : '') + (r.p === sel ? ' sel' : ''), type: 'button', title: r.n }, OS.icon(r.d ? 'folder' : OS.htui.fileIcon(r.p), 34), h('span', { class: 'hf-name' }, r.n));
+          const b = h('button', { class: 'hf-item' + (r.d ? ' dir' : '') + (r.p === sel ? ' sel' : '') + (OS.fs.isLink(r.p) ? ' link' : ''), type: 'button', title: r.n }, OS.fileIconEl(r.p, r.d, 44), h('span', { class: 'hf-name' }, r.n));
           b.addEventListener('click', () => { if (sel === r.p) return open(r.p); sel = r.p; grid.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); b.classList.add('sel'); status(); });
           b.addEventListener('dblclick', () => open(r.p));
           b.addEventListener('contextmenu', e => { e.preventDefault(); select(r.p, b); itemMenu(e, r); });

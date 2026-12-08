@@ -319,9 +319,55 @@
       "<path d='M520 640L478 663L498 670L520 658L545 672L562 664ZM1250 660L1212 680L1232 688L1252 676L1276 690L1290 682Z' fill='#cfe0f5' opacity='.85'/>" +
       "<path d='M0 860C400 820 800 880 1200 840S1500 830 1600 845V1000H0Z' fill='url(#sn)'/>" +
       "<path d='M0 900C500 870 900 930 1600 890' stroke='#fff' stroke-width='3' opacity='.4' fill='none'/>", '#0f2350') },
+    // ---- htmlOS 9.0（Canopus）で追加。「カノープス（南の海）」が 9.0 の既定の壁紙
+    //   カノープス（りゅうこつ座）は日本では南の地平線すれすれにしか見えない明るい星。見えると長生きするといわれ「南極老人星」とも呼ばれる
+    { name: 'カノープス（南の海）', dir: '9.0-Canopus', file: 'canopus', css: svgWall(
+      "<defs><linearGradient id='sky' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#03060f'/><stop offset='.5' stop-color='#0b1533'/><stop offset='.78' stop-color='#1c2f5a'/><stop offset='.92' stop-color='#3e3d68'/><stop offset='1' stop-color='#9a6a62'/></linearGradient>" +
+      "<linearGradient id='sea' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1a2440'/><stop offset='.35' stop-color='#0c1630'/><stop offset='1' stop-color='#03070f'/></linearGradient>" +
+      "<radialGradient id='glow' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#ffd9a6' stop-opacity='.55'/><stop offset='.5' stop-color='#c9805a' stop-opacity='.18'/><stop offset='1' stop-color='#7a4a5a' stop-opacity='0'/></radialGradient>" +
+      "<radialGradient id='cn' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#fff'/><stop offset='.08' stop-color='#fff6e4'/><stop offset='.26' stop-color='#ffd79a' stop-opacity='.6'/><stop offset='.6' stop-color='#ff9f5a' stop-opacity='.14'/><stop offset='1' stop-color='#ff7a3a' stop-opacity='0'/></radialGradient>" +
+      "<radialGradient id='mw' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#c8d4ff' stop-opacity='.22'/><stop offset='.6' stop-color='#8a7ad8' stop-opacity='.08'/><stop offset='1' stop-color='#5a4aa8' stop-opacity='0'/></radialGradient>" +
+      "<linearGradient id='path' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#ffe2b0' stop-opacity='.95'/><stop offset='1' stop-color='#ffb870' stop-opacity='.15'/></linearGradient>" +
+      "<filter id='bl' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='26'/></filter><filter id='bs' x='-50%' y='-50%' width='200%' height='200%'><feGaussianBlur stdDeviation='2'/></filter></defs>" +
+      "<rect width='1600' height='700' fill='url(#sky)'/>" +
+      // 天の川（左上から右へ、かすかに）
+      "<g filter='url(#bl)'><ellipse cx='380' cy='120' rx='520' ry='120' fill='url(#mw)' transform='rotate(18 380 120)'/><ellipse cx='900' cy='250' rx='520' ry='110' fill='url(#mw)' transform='rotate(18 900 250)'/><ellipse cx='1400' cy='380' rx='420' ry='90' fill='url(#mw)' transform='rotate(18 1400 380)'/></g>" +
+      stars(300, 640, 901) + stars(60, 420, 907).replace(/r='[\d.]+'/g, "r='1.9'") +
+      // 地平線のあかり
+      "<ellipse cx='1040' cy='700' rx='620' ry='110' fill='url(#glow)'/>" +
+      // カノープス
+      "<circle cx='1040' cy='585' r='150' fill='url(#cn)'/>" +
+      "<g transform='translate(1040 585)' fill='#fff'><path d='M0 -58L3.5 -4L58 0L3.5 4L0 58L-3.5 4L-58 0L-3.5 -4Z' opacity='.9'/><path d='M0 -22L2 -2L22 0L2 2L0 22L-2 2L-22 0L-2 -2Z' transform='rotate(45)' opacity='.6'/><circle r='7' fill='#fffaf0'/></g>" +
+      // 島の影
+      "<path d='M0 700L0 662C50 650 100 626 160 630C210 633 240 612 290 606C330 601 360 618 400 628C450 640 490 660 560 670C620 678 660 690 720 700Z' fill='#070b17'/><path d='M760 700C790 694 820 690 850 692C870 693 885 697 900 700Z' fill='#070b17'/>" +
+      "<path d='M1380 700C1420 688 1470 676 1530 680C1560 682 1585 690 1600 694V700Z' fill='#070b17'/>" +
+      // 海
+      "<rect y='700' width='1600' height='300' fill='url(#sea)'/>" +
+      "<path d='M0 700H1600' stroke='#ffcf9a' stroke-opacity='.35' stroke-width='1.5'/>" +
+      // 星の光の道（水面のきらめき）
+      "<ellipse cx='1040' cy='760' rx='60' ry='70' fill='#ffcf9a' opacity='.08' filter='url(#bl)'/>" +
+      "<g fill='url(#path)' filter='url(#bs)'>" + Array.from({ length: 70 }, (_, i) => { const r = rnd(931 + i); const k = i / 70, y = 704 + Math.pow(k, 1.6) * 290 + r() * 4, w = 6 + k * 120 * (.35 + r() * .9), x = 1040 - w / 2 + (r() - .5) * (6 + k * 110); return "<rect x='" + Math.round(x) + "' y='" + Math.round(y) + "' width='" + Math.round(w) + "' height='" + (1.2 + k * 2.4).toFixed(1) + "' rx='1' opacity='" + Math.max(.1, .95 - k * .8 - r() * .15).toFixed(2) + "'/>"; }).join('') + "</g>" +
+      // 波
+      "<g stroke='#9fb6e8' stroke-opacity='.12' stroke-width='1.4' fill='none' stroke-linecap='round'>" + scatter(70, 941, (x, y, r) => "<path d='M" + x + ' ' + (716 + Math.round(y * .28)) + 'q' + Math.round(14 + r * 30) + ' -3 ' + Math.round(28 + r * 60) + " 0'/>") + '</g>', '#0b1533') },
+    { name: 'りゅうこつ座', dir: '9.0-Canopus', file: 'keel', css: svgWall(
+      "<defs><linearGradient id='bg' x1='0' y1='0' x2='.25' y2='1'><stop offset='0' stop-color='#07061a'/><stop offset='.5' stop-color='#1a1446'/><stop offset='1' stop-color='#3a2056'/></linearGradient>" +
+      "<linearGradient id='w1' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ff9f5a' stop-opacity='0'/><stop offset='.45' stop-color='#ffb870' stop-opacity='.8'/><stop offset='.8' stop-color='#ffd9a6' stop-opacity='.85'/><stop offset='1' stop-color='#fff2d6' stop-opacity='0'/></linearGradient>" +
+      "<linearGradient id='w2' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#9141ac' stop-opacity='0'/><stop offset='.5' stop-color='#c061cb' stop-opacity='.6'/><stop offset='1' stop-color='#ff9f5a' stop-opacity='0'/></linearGradient>" +
+      "<radialGradient id='cn' cx='.5' cy='.5' r='.5'><stop offset='0' stop-color='#fff'/><stop offset='.1' stop-color='#fff4dc'/><stop offset='.3' stop-color='#ffcf8a' stop-opacity='.5'/><stop offset='1' stop-color='#ff8a4a' stop-opacity='0'/></radialGradient>" +
+      "<filter id='bl' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='20'/></filter></defs>" +
+      "<rect width='1600' height='1000' fill='url(#bg)'/>" + stars(220, 1000, 911) +
+      // りゅうこつ座（船の竜骨）の星と線
+      "<g stroke='#f3e6ff' stroke-width='1.5' opacity='.42' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M470 330L640 300L830 352L1010 330L1160 392L1250 470L1150 520L960 500L760 470L600 430L470 330M830 352L760 470M1010 330L960 500'/></g>" +
+      "<g fill='#f7f0ff'><circle cx='640' cy='300' r='3'/><circle cx='830' cy='352' r='3.4'/><circle cx='1010' cy='330' r='3.6'/><circle cx='1160' cy='392' r='3.2'/><circle cx='1250' cy='470' r='3.8'/><circle cx='1150' cy='520' r='3'/><circle cx='960' cy='500' r='3.4'/><circle cx='760' cy='470' r='3'/><circle cx='600' cy='430' r='2.6'/></g>" +
+      "<circle cx='470' cy='330' r='130' fill='url(#cn)'/><g transform='translate(470 330)' fill='#fff'><path d='M0 -64L4 -4L64 0L4 4L0 64L-4 4L-64 0L-4 -4Z' opacity='.95'/><path d='M0 -26L2.5 -2.5L26 0L2.5 2.5L0 26L-2.5 2.5L-26 0L-2.5 -2.5Z' transform='rotate(45)' opacity='.65'/><circle r='7.5'/></g>" +
+      // 航跡（光の波）
+      "<path d='M-100 820C250 700 520 900 860 780S1340 600 1700 660L1700 720C1340 680 1120 860 860 880S240 820 -100 920Z' fill='url(#w2)' filter='url(#bl)' opacity='.9'/>" +
+      "<path d='M-100 760C260 640 560 840 880 720S1360 560 1700 600L1700 628C1360 600 1140 790 880 800S260 720 -100 812Z' fill='url(#w1)'/>" +
+      "<path d='M-100 760C260 640 560 840 880 720S1360 560 1700 600' stroke='#fff0d6' stroke-width='1.6' fill='none' opacity='.7'/>" +
+      "<path d='M-100 880C300 800 640 960 960 870S1400 720 1700 770' stroke='url(#w1)' stroke-width='1.4' fill='none' opacity='.55'/>", '#1a1446') },
   ];
-  // 既定の壁紙（8.0: 「光のリボン」。それまでは 2.0 の「ブルーム」）。番号で覚えている古い設定はその番号の壁紙
-  const DEFAULT_WALL = WALLPAPERS.find(w => w.dir === '8.0-Rigel' && w.file === 'ribbons') || WALLPAPERS[0];
+  // 既定の壁紙（9.0: 「カノープス（南の海）」。8.0 は「光のリボン」、それまでは 2.0 の「ブルーム」）。番号で覚えている古い設定はその番号の壁紙
+  const DEFAULT_WALL = WALLPAPERS.find(w => w.dir === '9.0-Canopus' && w.file === 'canopus') || WALLPAPERS[0];
   const defWall = p => (typeof p.wallpaper === 'number' && WALLPAPERS[p.wallpaper]) || DEFAULT_WALL;
   // 壁紙の CSS。prefs.wallpaper が 'custom' なら、そのユーザーの ~/.config/wallpaper（画像の data: URL）を使う
   function wallCss(prefs, user) {
@@ -470,6 +516,7 @@
     htui.el = h('div', { id: 'htui' });
     OS.root.append(htui.el);
     document.addEventListener('keydown', hotkeys); document.addEventListener('keyup', keyUp); document.addEventListener('contextmenu', onContext); window.addEventListener('blur', altTabEnd);
+    document.addEventListener('copy', onCopyEv); document.addEventListener('cut', onCopyEv); // 9.0: クリップボードの履歴
     if (user && users.get(user)) session(user, sid); else toLogin();
     return true;
   };
@@ -489,6 +536,7 @@
     clearShell();
     if (OS.hdm) OS.hdm.stop();
     document.removeEventListener('keydown', hotkeys); document.removeEventListener('keyup', keyUp); document.removeEventListener('contextmenu', onContext); window.removeEventListener('blur', altTabEnd); altTabEnd(true);
+    document.removeEventListener('copy', onCopyEv); document.removeEventListener('cut', onCopyEv);
     htui.el.remove(); htui.el = null;
     htui.running = false; htui.user = null; htui.fs = null; htui.locked = false;
     if (OS.power) OS.power.apply();
@@ -627,7 +675,121 @@
     htui.el.classList.toggle('no-anim', htui.prefs.anim === false);
     htui.el.classList.toggle('glass', htui.prefs.glass !== false); // SDK 4: 透明効果（すりガラス）。省電力モードでは CSS で止まる
     OS.setMode(htui.prefs.mode || 'auto');
+    applyTheme();
   }
+  // ---------- テーマ（ライト・ダーク。9.0 Canopus）
+  //   prefs.theme: 'light'（既定）/ 'dark' / 'auto'（ブラウザー・OS の設定に合わせる）/ 'time'（darkFrom〜darkTo のあいだダーク。既定 18:00〜6:00）
+  const mmDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const toMin = (t, d) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : d; };
+  htui.isDark = function () {
+    const p = htui.prefs || {}, t = p.theme || 'light';
+    if (t === 'dark') return true;
+    if (t === 'auto') return !!(mmDark && mmDark.matches);
+    if (t === 'time') { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(), a = toMin(p.darkFrom, 18 * 60), b = toMin(p.darkTo, 6 * 60); return a <= b ? m >= a && m < b : m >= a || m < b; }
+    return false;
+  };
+  let themeTimer = 0;
+  function applyTheme() {
+    if (!htui.el) return;
+    const on = htui.isDark();
+    htui.el.classList.toggle('dark', on);
+    if (OS.root) OS.root.classList.toggle('dark-ui', on);
+    clearInterval(themeTimer);
+    if ((htui.prefs || {}).theme === 'time') themeTimer = setInterval(() => { if (htui.el && htui.isDark() !== htui.el.classList.contains('dark')) applyTheme(); }, 30000);
+  }
+  htui.applyTheme = applyTheme;
+  if (mmDark && mmDark.addEventListener) mmDark.addEventListener('change', () => { if ((htui.prefs || {}).theme === 'auto') applyTheme(); });
+
+  // ---------- クリップボードの履歴（9.0 Canopus）
+  //   コピー・切り取りした文字を新しい順に CLIP_MAX 個まで覚える（~/.config/clipboard.json、本人だけが読める）。ピン留めしたものは消えない
+  //   Alt+V（か Super+V）で一覧を出し、選ぶと前にいた入力欄に貼り付ける
+  const CLIP_MAX = 30;
+  htui.clips = [];
+  const clipFile = () => users.home(htui.user) + '/.config/clipboard.json';
+  function clipLoad() { try { const l = JSON.parse(fs.read(clipFile())); htui.clips = Array.isArray(l) ? l.filter(c => c && typeof c.text === 'string') : []; } catch (e) { htui.clips = []; } }
+  let clipT = 0;
+  function clipSave() {
+    clearTimeout(clipT);
+    const user = htui.user;
+    clipT = setTimeout(() => {
+      if (!user || user !== htui.user) return;
+      try { const d = users.home(user) + '/.config'; fs.mkdir(d, { parents: true, owner: user }); fs.write(clipFile(), JSON.stringify(htui.clips), { owner: user }); fs.chmod(clipFile(), 0o600); } catch (e) { /* 保存できなくても動く */ }
+    }, 500);
+  }
+  htui.clipAdd = function (text) {
+    if (!htui.user || OS.live || (htui.prefs || {}).clipHistory === false) return;
+    text = String(text == null ? '' : text);
+    if (!text.trim() || text.length > 20000) return;
+    const pins = htui.clips.filter(c => c.pin && c.text !== text), rest = htui.clips.filter(c => !c.pin && c.text !== text);
+    const was = htui.clips.find(c => c.text === text);
+    htui.clips = [{ t: Date.now(), text: text, pin: !!(was && was.pin) }].concat(pins, rest).slice(0, Math.max(CLIP_MAX, pins.length + 1));
+    clipSave();
+  };
+  htui.clipClear = function (all) { htui.clips = all ? [] : htui.clips.filter(c => c.pin); clipSave(); };
+  function onCopyEv(e) {
+    if (!htui.user) return;
+    // アプリが中身を決めた（preventDefault して setData した）ときは、それを。そうでなければ選んでいる文字
+    setTimeout(() => {
+      let t = '';
+      try { if (e.defaultPrevented && e.clipboardData) t = e.clipboardData.getData('text/plain'); } catch (er) { /* 読めない */ }
+      if (!t) {
+        const a = document.activeElement;
+        if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|url|email|tel|number|)$/.test(a.type || ''))) && a.selectionStart != null) t = a.value.slice(a.selectionStart, a.selectionEnd) || e._hbText || '';
+        else t = String(window.getSelection() || '');
+      }
+      if (t) htui.clipAdd(t);
+    }, 0);
+  }
+  // navigator.clipboard.writeText（右クリックの「コピー」など）も覚える
+  try {
+    const cb = navigator.clipboard;
+    if (cb && cb.writeText && !cb.__hclip) { const w = cb.writeText.bind(cb); cb.writeText = t => { try { htui.clipAdd(t); } catch (er) { /* 覚えられなくても続ける */ } return w(t); }; cb.__hclip = true; }
+  } catch (e) { /* 置き換えられないブラウザー */ }
+  htui.clipPanel = function () {
+    const old = htui.el && htui.el.querySelector('.cb-panel'); if (old) { old._close(); return; }
+    if (!htui.user) return;
+    const target = document.activeElement, sel = window.getSelection(), range = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    const editable = target && (target.isContentEditable || target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && /^(text|search|url|email|tel|number|)$/.test(target.type || ''))) && !target.readOnly && !target.disabled ? target : null;
+    const ss = editable && 'selectionStart' in editable ? [editable.selectionStart, editable.selectionEnd] : null;
+    const list = h('div', { class: 'cb-list', role: 'listbox', 'aria-label': 'クリップボードの履歴' });
+    const off = (htui.prefs || {}).clipHistory === false;
+    const close = () => { box.remove(); document.removeEventListener('pointerdown', outside, true); };
+    const outside = e => { if (!box.contains(e.target)) close(); };
+    const use = async c => {
+      close();
+      try { await navigator.clipboard.writeText(c.text); } catch (e) { /* 許可がなくても貼り付けは試す */ }
+      if (!editable) { ui.toast('コピーしました'); return; }
+      editable.focus({ preventScroll: true });
+      if (ss && 'setSelectionRange' in editable) { try { editable.setSelectionRange(ss[0], ss[1]); } catch (e) { /* 選べない */ } } else if (range) { sel.removeAllRanges(); sel.addRange(range); }
+      if (!document.execCommand('insertText', false, c.text) && 'setRangeText' in editable) { editable.setRangeText(c.text, editable.selectionStart, editable.selectionEnd, 'end'); editable.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
+    const fill = () => {
+      list.textContent = '';
+      if (off) list.append(h('p', { class: 'cb-empty' }, 'クリップボードの履歴はオフです（右上の ▶ でオンにできます）'));
+      else if (!htui.clips.length) list.append(h('p', { class: 'cb-empty' }, 'まだありません。文字をコピーすると、ここに並びます。'));
+      htui.clips.forEach((c, i) => {
+        const b = h('div', { class: 'cb-item' + (c.pin ? ' pin' : ''), role: 'option', tabindex: '0' },
+          h('div', { class: 'cb-text' }, c.text.length > 400 ? c.text.slice(0, 400) + '…' : c.text),
+          h('div', { class: 'cb-act' },
+            h('button', { class: 'cb-btn', type: 'button', title: c.pin ? 'ピン留めをはずす' : 'ピン留め（消えないようにする）', 'aria-label': 'ピン留め', onclick: e => { e.stopPropagation(); c.pin = !c.pin; clipSave(); fill(); } }, OS.icon('pin', 14)),
+            h('button', { class: 'cb-btn', type: 'button', title: '削除', 'aria-label': '削除', onclick: e => { e.stopPropagation(); htui.clips.splice(htui.clips.indexOf(c), 1); clipSave(); fill(); } }, OS.icon('x', 14))));
+        b.addEventListener('click', () => use(c));
+        b.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); use(c); } else if (e.key === 'ArrowDown') { e.preventDefault(); const n = b.nextElementSibling; if (n) n.focus(); } else if (e.key === 'ArrowUp') { e.preventDefault(); const n = b.previousElementSibling; if (n) n.focus(); } });
+        list.append(b);
+      });
+    };
+    const box = h('div', { class: 'cb-panel', role: 'dialog', 'aria-label': 'クリップボード' },
+      h('div', { class: 'cb-head' }, OS.icon('clipboard', 16), h('b', null, 'クリップボード'), h('span', { class: 'grow' }),
+        h('button', { class: 'btn small', type: 'button', onclick: () => { htui.clipClear(false); fill(); } }, 'すべて消す'),
+        h('button', { class: 'cb-btn', type: 'button', title: off ? '履歴をオンにする' : '履歴をオフにする', 'aria-label': '履歴のオン・オフ', onclick: () => { htui.setPrefs({ clipHistory: off }); close(); htui.clipPanel(); } }, OS.icon(off ? 'play' : 'stop', 14)),
+        h('button', { class: 'cb-btn', type: 'button', title: '閉じる', 'aria-label': '閉じる', onclick: close }, OS.icon('x', 14))),
+      list, h('div', { class: 'cb-foot' }, '選ぶと貼り付けます ・ Alt+V で開く・閉じる'));
+    box._close = close;
+    box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); close(); if (editable) editable.focus(); } });
+    htui.el.append(box);
+    fill();
+    setTimeout(() => { document.addEventListener('pointerdown', outside, true); const f = list.querySelector('.cb-item'); (f || box).focus && (f || box.querySelector('button')).focus(); }, 0);
+  };
   // 画像を壁紙にする。大きい画像は長い辺 1920px に縮めて JPEG にし、~/.config/wallpaper に data: URL で保存する
   htui.setWallpaperImage = function (src) {
     return new Promise((res, rej) => {
@@ -663,7 +825,7 @@
     const sh = OS.sessions[sid] || OS.sessions[OS.hdm.sessionFor(user)] || OS.sessions.htui;
     htui.shell = sh; htui.sessionId = sh.id;
     htui.el.textContent = ''; htui.el.className = 'desktop de-' + sh.id;
-    htui.prefs = loadPrefs(); applyPrefs();
+    htui.prefs = loadPrefs(); applyPrefs(); clipLoad();
     linkMusic(user);
     htui.wsReset();
     sh.build(kit);
@@ -878,7 +1040,8 @@
   };
   function deskIcon(o) {
     const b = h('button', { class: 'desk-icon desk-file' + (o.special ? ' sp-' + o.special : '') + (o.link ? ' link' : ''), type: 'button', title: o.path, 'data-path': o.path, draggable: o.special ? 'false' : 'true' },
-      h('span', { class: 'dico', style: '--c:' + o.color }, OS.icon(o.icon, 28), o.badge ? h('i', { class: 'dbadge' }, String(o.badge)) : null),
+      // 9.2: hFile と同じ色つきのアイコン（ホームは家、/ は </> を刻印したフォルダ、ゴミ箱は缶）
+      h('span', { class: 'dico img' }, OS.fileIconEl(o.path, o.dir || o.special === 'home' || o.special === 'root', 48, o.special === 'trash' ? OS.trashIconSrc(!!o.badge) : null), o.badge ? h('i', { class: 'dbadge' }, String(o.badge)) : null),
       h('span', { class: 'desk-label' }, o.name));
     b._o = o;
     b.addEventListener('click', e => {
@@ -1141,8 +1304,19 @@
   // ---------- デスクトップ環境を作るための部品（shells.js から使う）
   const kit = htui.kit = {
     h: h, icon: OS.icon, avatar: avatar, run: run, menu: menu, menuAt: htui.menuAt,
-    apps: () => Object.values(OS.apps).filter(a => !a.hidden), // hidden のアプリ（バージョン情報など）は一覧に出さない
-    appIcon(a, size) { return h('span', { class: 'app-ico', style: 'background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, size || 26)); },
+    // hidden のアプリ（バージョン情報など）は一覧に出さない。9.1: 並びは Launchpad で並べ替えた順（フォルダの中も、そのフォルダの位置に）
+    apps: () => { const all = Object.values(OS.apps).filter(a => !a.hidden); if (!htui.user) return all; const ord = htui.appLayout.order(); return all.map((a, i) => [a, ord.has(a.id) ? ord.get(a.id) : 1e6 + i]).sort((x, y) => x[1] - y[1]).map(x => x[0]); },
+    // SDK 4.1: 画像のアイコン（標準のアプリの色つきの絵・パッケージの iconImage）があればそれを、なければ線のアイコンに色の背景
+    appIcon(a, size) {
+      const src = OS.appIconSrc && OS.appIconSrc(a);
+      if (src) return h('span', { class: 'app-ico img' }, h('img', { src: src, alt: '', draggable: 'false', decoding: 'async' }));
+      return h('span', { class: 'app-ico', style: 'background:' + (a.color || '#5e5c64') }, OS.icon(a.icon, size || 26));
+    },
+    // タイトルバー・タスクバーなどの小さいアイコン（画像がなければ線のアイコン）
+    appMini(a, size) {
+      const src = a && OS.appIconSrc && OS.appIconSrc(a);
+      return src ? h('img', { class: 'app-mini', src: src, alt: '', draggable: 'false', width: size, height: size, style: '--s:' + size + 'px' }) : OS.icon(a && a.icon, size);
+    },
     // 時計。fmt(Date) の結果を el に入れ続ける
     clock(el, fmt) { const f = d => { el.textContent = fmt(d); }; ticks.push(f); f(new Date()); return el; },
     pad: n => String(n).padStart(2, '0'),
@@ -1199,6 +1373,230 @@
 
   // ---------- アイコンの固定（5.2）。タスクバー・Dock に固定したアプリを、環境ごとにユーザーの設定（htui.prefs.pins）に覚える
   //   既定は環境の pins。環境の taskPins が true なら、htui.tasks の先頭に固定したアプリのボタンを並べ、そのアプリのウィンドウのボタンはまとめる
+  // ---------- アプリ一覧の並びとフォルダ（9.1 Canopus）
+  //   ~/.config/htuisdk/launchpad/structure.json: { version: 1, items: [ 'アプリID', { folder: 'f…', name: 'フォルダの名前', apps: ['アプリID', …] }, … ] }
+  //   ここにないアプリ（あとで入れたパッケージなど）は最後に足す。なくなったアプリは飛ばす。中身が空になったフォルダは消す
+  const LP_FILE = () => users.home(htui.user) + '/.config/htuisdk/launchpad/structure.json';
+  let lpCache = null; // { user, m, data }
+  htui.appLayout = {
+    file: () => LP_FILE(),
+    raw() {
+      const p = LP_FILE(), st = fs.stat(p);
+      if (lpCache && lpCache.user === htui.user && lpCache.m === (st ? st.m : 0)) return lpCache.data;
+      let d = null; try { d = JSON.parse(fs.read(p)); } catch (e) { d = null; }
+      if (!d || !Array.isArray(d.items)) d = { version: 1, items: [] };
+      lpCache = { user: htui.user, m: st ? st.m : 0, data: d };
+      return d;
+    },
+    // いまあるアプリに合わせた並び（フォルダは { folder, name, apps: [アプリ] }）
+    items() {
+      const all = Object.values(OS.apps).filter(a => !a.hidden), ok = id => OS.apps[id] && !OS.apps[id].hidden, seen = new Set(), out = [];
+      htui.appLayout.raw().items.forEach(it => {
+        if (typeof it === 'string') { if (ok(it) && !seen.has(it)) { seen.add(it); out.push(it); } return; }
+        if (!it || !Array.isArray(it.apps)) return;
+        const apps = it.apps.filter(id => ok(id) && !seen.has(id)); apps.forEach(id => seen.add(id));
+        if (apps.length) out.push({ folder: String(it.folder || 'f' + Date.now().toString(36)), name: String(it.name || 'フォルダ').slice(0, 40), apps: apps });
+      });
+      all.forEach(a => { if (!seen.has(a.id)) out.push(a.id); });
+      return out;
+    },
+    order() { const m = new Map(); let i = 0; htui.appLayout.items().forEach(it => { if (typeof it === 'string') m.set(it, i++); else it.apps.forEach(id => m.set(id, i++)); }); return m; },
+    save(items) {
+      const user = htui.user, p = LP_FILE();
+      const clean = items.map(it => typeof it === 'string' ? it : { folder: it.folder, name: it.name, apps: it.apps.slice() }).filter(it => typeof it === 'string' || it.apps.length);
+      fs.mkdir(path.dir(p), { parents: true, owner: user });
+      fs.write(p, JSON.stringify({ version: 1, updated: new Date().toISOString(), items: clean }, null, 1), { owner: user });
+      lpCache = null;
+      if (htui.refreshApps) { try { htui.refreshApps(); } catch (e) { /* 環境が描き直せなくても保存はできている */ } }
+    },
+    reset() { try { if (fs.exists(LP_FILE())) fs.rm(LP_FILE()); } catch (e) { /* なければそのまま */ } lpCache = null; if (htui.refreshApps) htui.refreshApps(); }
+  };
+  // 並べ替えとフォルダのできるアプリのグリッド（Launchpad・すべてのアプリ・アプリドロワーなどで共通）
+  //   o: { grid: 入れ物の要素, cls: ボタンのクラス, size: アイコンの大きさ, launch(id), root: フォルダの窓を出す要素（省くと grid の親）,
+  //        filter(a): 出すアプリを絞る（ドックにあるものを除くなど）, stagger: 出てくるアニメーションの番号（--i）を付ける, empty: 見つからないときの要素を作る関数 }
+  //   戻り値: { fill(検索語), refresh() }
+  kit.appGrid = function (o) {
+    const grid = o.grid, size = o.size || 34, root = () => o.root || grid.parentElement || htui.el;
+    let query = '', dragged = false, openFolder = null, first = true;
+    const items = () => htui.appLayout.items();
+    const filt = id => !o.filter || o.filter(OS.apps[id]);
+    function appBtn(a, i, inFolder) {
+      const b = h('button', { class: o.cls, type: 'button', role: 'listitem', title: a.desc || a.name, 'data-app': a.id, 'data-in': inFolder || null, style: o.stagger ? '--i:' + Math.min(i, 30) : null }, kit.appIcon(a, size), h('span', null, a.name),
+        htui.pins.has(a.id) && o.pinMark ? h('i', { class: o.pinMark, 'aria-label': '固定済み' }, OS.icon('pin', 10)) : null);
+      b.addEventListener('click', e => { if (dragged) { e.preventDefault(); e.stopPropagation(); return; } o.launch(a.id); });
+      wireDrag(b);
+      return b;
+    }
+    function folderBtn(f, i) {
+      const mini = h('span', { class: 'app-ico hx-fico', style: '--s:' + size + 'px' }, f.apps.slice(0, 4).map(id => { const ap = OS.apps[id], src = OS.appIconSrc && OS.appIconSrc(ap); return src ? h('i', { class: 'img' }, h('img', { src: src, alt: '', draggable: 'false' })) : h('i', { style: 'background:' + (ap.color || '#5e5c64') }, OS.icon(ap.icon, Math.max(8, Math.round(size * 0.32)))); }));
+      const b = h('button', { class: o.cls + ' hx-fold', type: 'button', role: 'listitem', title: f.name + '（' + f.apps.length + ' 個のアプリ）', 'data-folder': f.folder, style: o.stagger ? '--i:' + Math.min(i, 30) : null }, mini, h('span', null, f.name));
+      b.addEventListener('click', e => { if (dragged) { e.preventDefault(); e.stopPropagation(); return; } showFolder(f.folder); });
+      wireDrag(b);
+      return b;
+    }
+    function fill(q) {
+      if (q != null) query = String(q);
+      const t = query.trim().toLowerCase();
+      grid.textContent = '';
+      if (t) { // 検索中はフォルダを開いて並べる（並べ替えはしない）
+        const l = kit.apps().filter(a => filt(a.id) && (a.name + ' ' + (a.desc || '') + ' ' + a.id).toLowerCase().includes(t));
+        l.forEach((a, i) => { const b = appBtn(a, i); b.classList.add('hx-nodrag'); grid.append(b); });
+        if (!l.length && o.empty) grid.append(o.empty());
+        return l;
+      }
+      let n = 0;
+      items().forEach(it => {
+        if (typeof it === 'string') { if (filt(it)) grid.append(appBtn(OS.apps[it], n++)); }
+        else { const shown = it.apps.filter(filt); if (shown.length) grid.append(folderBtn(Object.assign({}, it, { apps: shown }), n++)); }
+      });
+      if (openFolder) showFolder(openFolder, true);
+      if (!first) grid.querySelectorAll('[data-app],[data-folder]').forEach(x => x.classList.add('hx-still')); // 並べ替えたあとは、出てくるアニメーションをしない
+      first = false;
+      return null;
+    }
+    // ---- フォルダの窓
+    function showFolder(id, keep, focusName) {
+      const r = root(); const old = r.querySelector('.hx-fpanel'); if (old) old.remove();
+      const f = items().find(x => typeof x !== 'string' && x.folder === id);
+      if (!f) { openFolder = null; return; }
+      openFolder = id;
+      const name = h('input', { class: 'hx-fname', id: 'hx-fname', value: f.name, 'aria-label': 'フォルダの名前', spellcheck: 'false', maxlength: '40' });
+      const g = h('div', { class: 'hx-fgrid', role: 'list', 'data-folder': id });
+      f.apps.filter(filt).forEach((aid, i) => g.append(appBtn(OS.apps[aid], i, id)));
+      const panel = h('div', { class: 'hx-fpanel', role: 'dialog', 'aria-label': 'フォルダ ' + f.name }, h('div', { class: 'hx-fbox' }, name, g, h('small', { class: 'hx-fhint' }, 'アプリを外へドラッグすると、フォルダから出せます')));
+      const rename = () => { const v = name.value.trim() || 'フォルダ'; if (v === f.name) return; const l = items(); const x = l.find(y => typeof y !== 'string' && y.folder === id); if (x) { x.name = v; htui.appLayout.save(l); fill(); } };
+      name.addEventListener('change', rename);
+      name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); closeFolder(); } });
+      panel.addEventListener('click', e => { if (e.target === panel) closeFolder(); });
+      panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFolder(); } });
+      r.append(panel);
+      if (focusName) setTimeout(() => { name.focus(); name.select(); }, 30);
+      else if (!keep && !OS.touch) setTimeout(() => { const b = g.querySelector('button'); if (b) b.focus(); }, 30);
+    }
+    function closeFolder() { const p = root().querySelector('.hx-fpanel'); if (p) p.remove(); openFolder = null; }
+    // ---- ドラッグ（マウスは 6px 動かしたら、タッチは長押しで始まる）
+    function wireDrag(b) {
+      b.addEventListener('pointerdown', e => {
+        if (e.button > 0 || query.trim() || b.classList.contains('hx-nodrag')) return;
+        dragged = false;
+        const sx = e.clientX, sy = e.clientY, touch = e.pointerType !== 'mouse';
+        let ghost = null, timer = 0, armed = !touch, last = null;
+        const start = () => {
+          dragged = true;
+          const r = b.getBoundingClientRect();
+          ghost = b.cloneNode(true); ghost.classList.add('hx-ghost'); ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
+          ghost.style.left = (sx - r.width / 2) + 'px'; ghost.style.top = (sy - r.height / 2) + 'px';
+          document.body.append(ghost); b.classList.add('hx-dragging');
+          try { b.setPointerCapture(e.pointerId); } catch (er) { /* なくても動く */ }
+        };
+        if (touch) timer = setTimeout(() => { armed = true; start(); if (navigator.vibrate) navigator.vibrate(15); }, 420);
+        const clear = () => { root().querySelectorAll('.hx-before,.hx-after,.hx-merge').forEach(x => x.classList.remove('hx-before', 'hx-after', 'hx-merge')); };
+        const mv = ev => {
+          if (!ghost) {
+            if (touch && !armed) { if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 10) cancel(); return; }
+            if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return;
+            start();
+          }
+          ev.preventDefault();
+          const gr = ghost.getBoundingClientRect();
+          ghost.style.left = (ev.clientX - gr.width / 2) + 'px'; ghost.style.top = (ev.clientY - gr.height / 2) + 'px';
+          clear(); last = target(ev.clientX, ev.clientY);
+          if (last && last.el) last.el.classList.add(last.mode === 'merge' ? 'hx-merge' : last.mode === 'before' ? 'hx-before' : 'hx-after');
+        };
+        const up = ev => {
+          clearTimeout(timer); done();
+          if (ghost) { ghost.remove(); b.classList.remove('hx-dragging'); clear(); drop(b, last || target(ev.clientX, ev.clientY)); setTimeout(() => { dragged = false; }, 0); }
+        };
+        const cancel = () => { clearTimeout(timer); done(); };
+        const done = () => { b.removeEventListener('pointermove', mv); b.removeEventListener('pointerup', up); b.removeEventListener('pointercancel', cancel); document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); };
+        b.addEventListener('pointermove', mv); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', cancel);
+        document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up);
+      });
+      b.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); htui.menuAt(e.clientX, e.clientY, itemMenu(b)); });
+      // タッチで長押ししたときのブラウザーのメニューや選択を出さない
+      b.addEventListener('dragstart', e => e.preventDefault());
+    }
+    // ポインターの下: どの項目の前・後ろか、フォルダにまとめるか。フォルダの窓の外なら { out: true }
+    function target(x, y) {
+      const panel = root().querySelector('.hx-fpanel');
+      const els = document.elementsFromPoint(x, y);
+      const inPanel = panel && els.some(e => panel.querySelector('.hx-fbox').contains(e));
+      if (panel && !inPanel) return { out: true };
+      const box = panel ? panel.querySelector('.hx-fgrid') : grid;
+      const el = els.map(e => e.closest && e.closest('[data-app],[data-folder]')).find(e => e && box.contains(e) && e !== box && !e.classList.contains('hx-dragging') && !e.classList.contains('hx-ghost'));
+      if (!el) return { box: box, end: true };
+      const r = el.getBoundingClientRect(), cx = (x - r.left) / r.width;
+      const mode = !panel && cx > .25 && cx < .75 && (y - r.top) / r.height < .75 ? 'merge' : cx < .5 ? 'before' : 'after';
+      return { box: box, el: el, mode: mode };
+    }
+    function drop(b, t) {
+      if (!t) return;
+      const l = items(), aid = b.dataset.app, fid = b.dataset.folder, from = b.dataset.in || null;
+      // 取り出す
+      const take = () => {
+        if (fid) { const i = l.findIndex(x => typeof x !== 'string' && x.folder === fid); return i >= 0 ? l.splice(i, 1)[0] : null; }
+        if (from) { const f = l.find(x => typeof x !== 'string' && x.folder === from); if (f) f.apps = f.apps.filter(x => x !== aid); return aid; }
+        const i = l.indexOf(aid); if (i >= 0) l.splice(i, 1); return aid;
+      };
+      const idxOf = el => el.dataset.folder ? l.findIndex(x => typeof x !== 'string' && x.folder === el.dataset.folder) : l.indexOf(el.dataset.app);
+      if (t.out && from) { // フォルダの外へ: フォルダのすぐ後ろに置く
+        const it = take(); const fi = l.findIndex(x => typeof x !== 'string' && x.folder === from); l.splice(fi + 1, 0, it);
+        htui.appLayout.save(l); closeFolder(); fill(); return;
+      }
+      if (t.out) return;
+      const inFolder = t.box !== grid ? t.box.dataset.folder : null;
+      if (inFolder) { // フォルダの中で並べ替え
+        if (from !== inFolder || !t.el) return;
+        const f = l.find(x => typeof x !== 'string' && x.folder === inFolder); if (!f) return;
+        f.apps = f.apps.filter(x => x !== aid);
+        let j = f.apps.indexOf(t.el.dataset.app); if (j < 0) j = f.apps.length; else if (t.mode === 'after') j++;
+        f.apps.splice(j, 0, aid); htui.appLayout.save(l); fill(); return;
+      }
+      if (t.el && t.el === b) return;
+      if (t.el && t.mode === 'merge' && aid) { // アプリの上: フォルダにまとめる・フォルダに入れる
+        const it = take();
+        if (t.el.dataset.folder) { const f = l.find(x => typeof x !== 'string' && x.folder === t.el.dataset.folder); if (f) f.apps.push(it); }
+        else { const j = l.indexOf(t.el.dataset.app); if (j < 0) return; l.splice(j, 1, { folder: 'f' + Date.now().toString(36), name: 'フォルダ', apps: [t.el.dataset.app, it] }); }
+        htui.appLayout.save(l); fill();
+        if (!t.el.dataset.folder) { const nf = items().find(x => typeof x !== 'string' && x.apps.includes(it)); if (nf) showFolder(nf.folder, false, true); }
+        return;
+      }
+      const it = take(); if (it == null) return;
+      let j = t.el ? idxOf(t.el) : l.length;
+      if (j < 0) j = l.length; else if (t.el && t.mode !== 'before') j++;
+      l.splice(j, 0, it); htui.appLayout.save(l); fill();
+    }
+    // 右クリック（長押しで動かさなかったとき）・キーボードでも並べ替えられるように
+    function itemMenu(b) {
+      const l = items(), aid = b.dataset.app, fid = b.dataset.folder, from = b.dataset.in || null;
+      const move = d => {
+        if (from) { const f = l.find(x => typeof x !== 'string' && x.folder === from); const i = f.apps.indexOf(aid), j = i + d; if (j < 0 || j >= f.apps.length) return; f.apps.splice(i, 1); f.apps.splice(j, 0, aid); }
+        else { const i = fid ? l.findIndex(x => typeof x !== 'string' && x.folder === fid) : l.indexOf(aid), j = i + d; if (i < 0 || j < 0 || j >= l.length) return; const x = l.splice(i, 1)[0]; l.splice(j, 0, x); }
+        htui.appLayout.save(l); fill();
+      };
+      const out = [];
+      if (aid) {
+        const a = OS.apps[aid];
+        out.push({ head: a.name }, { label: '開く', icon: a.icon, act: () => o.launch(aid) });
+        if (htui.pins) out.push({ label: htui.pins.has(aid) ? '固定をはずす' : '固定する', icon: 'pin', act: () => htui.pins.toggle(aid) });
+        if (from) out.push({ label: 'フォルダから出す', icon: 'up', act: () => { const f = l.find(x => typeof x !== 'string' && x.folder === from); f.apps = f.apps.filter(x => x !== aid); l.splice(l.indexOf(f) + 1, 0, aid); htui.appLayout.save(l); closeFolder(); fill(); } });
+        else out.push({ label: '新しいフォルダに入れる', icon: 'folder', act: () => { const i = l.indexOf(aid); l.splice(i, 1, { folder: 'f' + Date.now().toString(36), name: 'フォルダ', apps: [aid] }); htui.appLayout.save(l); fill(); const nf = items().find(x => typeof x !== 'string' && x.apps.includes(aid)); if (nf) showFolder(nf.folder, false, true); } });
+        const folders = l.filter(x => typeof x !== 'string' && x.folder !== from);
+        if (folders.length) out.push({ label: 'フォルダに入れる…', icon: 'folder', act: () => htui.menuAt(b.getBoundingClientRect().left + 20, b.getBoundingClientRect().top + 20, folders.map(f => ({ label: f.name, icon: 'folder', act: () => { if (from) { const g = l.find(x => typeof x !== 'string' && x.folder === from); g.apps = g.apps.filter(x => x !== aid); } else l.splice(l.indexOf(aid), 1); f.apps.push(aid); htui.appLayout.save(l); closeFolder(); fill(); } }))) });
+      } else if (fid) {
+        const f = l.find(x => typeof x !== 'string' && x.folder === fid);
+        out.push({ head: f ? f.name : 'フォルダ' }, { label: '開く', icon: 'folder', act: () => showFolder(fid) },
+          { label: '名前を変える', icon: 'edit', act: () => showFolder(fid, false, true) },
+          { label: 'フォルダを解除（中のアプリを外に出す）', icon: 'x', act: () => { const i = l.indexOf(f); l.splice(i, 1, ...f.apps); htui.appLayout.save(l); fill(); } });
+      }
+      out.push({ sep: true }, { label: '前へ移動', icon: 'back', act: () => move(-1) }, { label: '後ろへ移動', icon: 'fwd', act: () => move(1) },
+        { label: '並びを名前順にする', act: () => { const flat = []; l.forEach(x => { if (typeof x !== 'string') x.apps.sort((p, q) => OS.apps[p].name.localeCompare(OS.apps[q].name, 'ja')); flat.push(x); }); flat.sort((p, q) => (typeof p === 'string' ? OS.apps[p].name : p.name).localeCompare(typeof q === 'string' ? OS.apps[q].name : q.name, 'ja')); htui.appLayout.save(flat); fill(); } },
+        { label: '並びとフォルダを最初の状態に戻す', icon: 'reload', act: async () => { if (await ui.confirm('アプリの並びとフォルダを最初の状態に戻しますか?', { ok: '戻す' })) { htui.appLayout.reset(); closeFolder(); fill(); } } });
+      return out;
+    }
+    return { fill: fill, refresh: () => fill(), closeFolder: closeFolder, get folderOpen() { return !!openFolder; } };
+  };
+
   htui.pins = {
     env: () => htui.sessionId || 'htui',
     list(env) {
@@ -1311,7 +1709,7 @@
   // 子ウインドウ（ダイアログなど）がアクティブなときは、その親（いちばん上の親）を返す
   const hasActive = w => w.el.classList.contains('active') || w.children.some(hasActive);
   // 描画エンジンの名前と版
-  htui.sdk = { name: 'HTUi SDK', version: '4.0.0', codename: 'Mars', full: 'HTUi SDK 4.0.0 (Mars)' };
+  htui.sdk = { name: 'HTUi SDK', version: '4.1.0', codename: 'Mars', full: 'HTUi SDK 4.1.0 (Mars)' };
   // Venus のスライダー: 値までを色で塗るために --v-p を入れる
   const rangeFill = r => { const mn = +r.min || 0, mx = r.max === '' ? 100 : +r.max, v = +r.value; r.style.setProperty('--v-p', (mx > mn ? (v - mn) / (mx - mn) * 100 : 0) + '%'); };
   htui.syncRanges = root => (root || document).querySelectorAll('input[type=range]').forEach(rangeFill);
@@ -1519,6 +1917,8 @@
   function wvCompat(C) {
     var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+    // ---- alert（8.1.2）: このページ（サンドボックス）では出ないので、hBrowser のダイアログで出す（待たずに続ける）
+    try { window.alert = function (m) { send({ alert: String(m === undefined ? '' : m).slice(0, 4000) }); }; } catch (e) { /* そのまま */ }
     // ---- localStorage / sessionStorage
     function mkStorage(kind, init) {
       var data = {}, timer = 0;
@@ -2122,7 +2522,7 @@
     };
     // 中身を直接見せる（アプリが作った要素）。HTML の文字列は html() で
     wv.show = function (...nodes) { seq++; wv.frame = null; el.textContent = ''; el.append(...nodes); };
-    wv.html = function (doc, base) { seq++; wv.lastHtml = String(doc); mkFrame('allow-scripts allow-forms', base, true).srcdoc = inject(doc, base); setTitle(''); };
+    wv.html = function (doc, base) { seq++; wv.lastHtml = String(doc); mkFrame('allow-scripts allow-forms allow-modals', base, true).srcdoc = inject(doc, base); setTitle(''); };
     wv.post = function (data) { if (wv.frame && wv.frame.contentWindow) wv.frame.contentWindow.postMessage(data, '*'); };
     wv.load = async function (u, post) {
       u = wv.resolve(u);
@@ -2159,6 +2559,13 @@
       status('プロキシ経由で取得しています…');
       try {
         const r = post != null ? await OS.net.send(u, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: post, jar: cookieJar }) : await OS.net.get(u, { direct: false, jar: cookieJar });
+        // 転送されたら（loader.to/en31/ → en.loader.to/4/ など）、最後の URL を基準にする（8.1.2。プロキシが教えてくれるときだけ）
+        const fin = r.headers.get('x-relay-final-url') || r.headers.get('x-final-url');
+        if (my === seq && fin && /^https?:\/\//i.test(fin) && fin !== u.split('#')[0]) {
+          const hash = u.indexOf('#') >= 0 && fin.indexOf('#') < 0 ? u.slice(u.indexOf('#')) : '';
+          u = fin + hash; wv.url = u;
+          if (wv.history[wv.index] != null) wv.history[wv.index] = u;
+        }
         const type = (r.headers.get('content-type') || '').toLowerCase();
         const buf = await r.arrayBuffer();
         if (my !== seq || wv.destroyed) return;
@@ -2170,7 +2577,7 @@
           const m = new TextDecoder('latin1').decode(buf.slice(0, 4096)).match(/<meta[^>]+charset\s*=\s*["']?([\w-]+)/i);
           if (m) cs = m[1];
           let text; try { text = new TextDecoder(cs || 'utf-8').decode(buf); } catch (e) { text = new TextDecoder().decode(buf); }
-          if (/html|xml/.test(type) || /^\s*<(!doctype|html|head|body)/i.test(text)) { mkFrame('allow-scripts allow-forms', u, true).srcdoc = inject(text, u); }
+          if (/html|xml/.test(type) || /^\s*<(!doctype|html|head|body)/i.test(text)) { mkFrame('allow-scripts allow-forms allow-modals', u, true).srcdoc = inject(text, u); }
           else wv.show(h('pre', { class: 'hb-pre' }, text));
           wv.lastHtml = text;
         }
@@ -2205,6 +2612,7 @@
       if (d.store === 'local' || d.store === 'cookie') { const og = originOf(wv.vurl || wv.url), st = stores[og] || (stores[og] = { local: {}, cookies: {} }); if (d.data && typeof d.data === 'object') { st[d.store === 'local' ? 'local' : 'cookies'] = d.data; saveSD(og); } return; }
       if (typeof d.vurl === 'string') { wv.vurl = d.vurl; return; }
       if (typeof d.title === 'string') { setTitle(d.title); return; }
+      if (typeof d.alert === 'string') { if (o.onalert) emit('alert', d.alert, originOf(wv.vurl || wv.url)); else OS.ui.toast(d.alert.slice(0, 200)); return; }
       if (d.note === 'post') { OS.ui.toast('フォームの送信（POST）はできません'); return; }
       if (typeof d.nav !== 'string') return;
       const u = d.nav;
@@ -2307,7 +2715,25 @@
   //   アプリ・設定・ファイル（ホームの中）・jsh のコマンド・計算をまとめて探す。htui.searchProviders に足すと、検索の対象を増やせる
   //   プロバイダー: { id, name, find(q) → [{ title, sub, icon, run() }] }
   htui.searchProviders = [];
-  const SETTING_PAGES = [['look', '外観', '壁紙 アクセント 色 アニメーション 透明 画面モード デスクトップ環境 dock スナップ'], ['users', 'ユーザー', 'アカウント パスワード アバター'], ['sound', 'サウンド', '音 音量 効果音 bgm'],
+  // 9.0: hOffice の文書（.docx・.xlsx・.pptx）の中の文字も探す。中身は検索を開いたときに裏で読み、覚えておく
+  if (OS.office) htui.searchProviders.push({
+    name: '文書の中身',
+    find(q) {
+      const t = q.trim().toLowerCase(); if (t.length < 2) return [];
+      const docs = homeFiles(2000).filter(p => OS.office.exts.includes(path.ext(p)));
+      const out = [];
+      docs.forEach(p => {
+        const txt = OS.office.cachedText(p);
+        if (txt == null) { OS.office.extractText(p).catch(() => {}); return; }
+        const i = txt.toLowerCase().indexOf(t);
+        if (i < 0) return;
+        const snip = txt.slice(Math.max(0, i - 20), i + t.length + 40).replace(/\s+/g, ' ');
+        out.push({ title: path.base(p), sub: '…' + snip + '…', icon: fileIcon(p), run: () => openPath(p) });
+      });
+      return out;
+    }
+  });
+  const SETTING_PAGES = [['look', '外観', '壁紙 アクセント 色 アニメーション 透明 画面モード デスクトップ環境 dock スナップ テーマ ダーク ライト ダークモード 夜'], ['users', 'ユーザー', 'アカウント パスワード アバター'], ['sound', 'サウンド', '音 音量 効果音 bgm'],
     ['power', '電源管理', '省電力 スリープ バッテリー'], ['net', 'ネットワーク', 'プロキシ 接続'], ['storage', 'ストレージ', 'ディスク hdd raid 容量'], ['boot', '起動', 'ブート cui gui'], ['system', 'システム', 'バージョン 情報 htmlos について']];
   function homeFiles(limit) {
     const out = [], hf = htui.fs || fs, base = users.home(htui.user);
@@ -2360,6 +2786,7 @@
     try {
       if (hf.isDir(p)) { run('hfile', p); return; }
       const k = fs.kind(p);
+      if ((k === 'doc' || k === 'sheet' || k === 'slides') && OS.openFile) { OS.openFile(p); return; } // 9.0: hOffice
       const app = k === 'image' ? 'hpaint' : k === 'audio' || k === 'video' ? 'hplayer' : k === 'markdown' && OS.apps.hmd ? 'hmd' : k === 'html' ? 'hbrowser' : 'hedit';
       run(OS.apps[app] ? app : 'hedit', p);
     } catch (e) { ui.alert(e.message); }
@@ -2367,6 +2794,7 @@
   htui.search = function (initial) {
     const old = htui.el && htui.el.querySelector('.hs-ov:not(.leaving)'); if (old) { old._close(); return; }
     if (!htui.user) return;
+    if (OS.office) setTimeout(() => homeFiles(2000).filter(p => OS.office.exts.includes(path.ext(p))).slice(0, 80).forEach(p => { if (OS.office.cachedText(p) == null) OS.office.extractText(p).catch(() => {}); }), 50);
     closeMenus();
     const q = h('input', { class: 'hs-q', id: 'hs-q', placeholder: 'アプリ・ファイル・設定・コマンドを検索', 'aria-label': '検索', autocomplete: 'off', spellcheck: 'false' });
     const res = h('div', { class: 'hs-res', role: 'listbox' });
@@ -2430,7 +2858,9 @@
     const bMax = h('button', { class: 'win-btn', type: 'button', title: '最大化（右クリックでスナップ配置を選ぶ）', 'aria-label': '最大化' }, OS.icon('max', 14));
     const bX = h('button', { class: 'win-btn close', type: 'button', title: '閉じる', 'aria-label': '閉じる' }, OS.icon('x', 14));
     const capBox = h('span', { class: 'win-cap' });
-    const head = h('div', { class: 'win-head' }, OS.icon(o.icon, 16), titleEl, capBox, h('span', { class: 'win-btns' }, o.dialog ? null : bMin, o.dialog ? null : bMax, bX));
+    // SDK 4.1: アプリのウインドウ（アプリと同じアイコン）は、タイトルバーとタスクバーにアプリの画像のアイコンを出す
+    const appDef = !parent && win.app && OS.apps[win.app], useImg = appDef && (!o.icon || o.icon === appDef.icon) && OS.appIconSrc && OS.appIconSrc(appDef);
+    const head = h('div', { class: 'win-head' }, useImg ? kit.appMini(appDef, 16) : OS.icon(o.icon, 16), titleEl, capBox, h('span', { class: 'win-btns' }, o.dialog ? null : bMin, o.dialog ? null : bMax, bX));
     const body = win.body = h('div', { class: 'win-body' });
     const el = win.el = h('div', { class: 'win' + (parent ? ' child' : '') + (o.dialog ? ' dialog' : ''), role: o.dialog ? 'dialog' : 'group', 'aria-label': o.title, 'aria-modal': parent ? 'true' : null }, head, body);
     const w = Math.min(o.w || 640, dw - 8), hh = o.h === 'auto' ? 0 : Math.min(o.h || 420, dh - 8), n = htui.wins.length % 7;
@@ -2439,7 +2869,7 @@
     el.style.left = px(clamp(90 + n * 26, 4, Math.max(4, dw - w - 4)));
     el.style.top = px(clamp(16 + n * 24, 4, Math.max(4, dh - hh - 4)));
 
-    const task = win.task = h('button', { class: 'p-task', type: 'button', title: o.title }, OS.icon(o.icon, 14), h('span', null, o.title));
+    const task = win.task = h('button', { class: 'p-task', type: 'button', title: o.title }, useImg ? kit.appMini(appDef, 14) : OS.icon(o.icon, 14), h('span', null, o.title));
     task.addEventListener('click', () => { if (el.classList.contains('active') && !el.classList.contains('hidden')) win.minimize(); else win.focus(); });
     if (!parent) { task.dataset.app = win.app || ''; htui.tasks.append(task); }
 
@@ -2771,6 +3201,8 @@
     }
     // SDK 4: 検索（Alt+Space）
     if (htui.user && e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'Space') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) htui.search(); return; }
+    // 9.0: クリップボードの履歴（Alt+V か Super+V）
+    if (htui.user && !e.ctrlKey && !e.shiftKey && ((e.altKey && !e.metaKey) || (e.metaKey && !e.altKey)) && e.code === 'KeyV') { e.preventDefault(); e.stopPropagation(); superAlone = false; if (!e.repeat) htui.clipPanel(); return; }
     if (htui.user && htui.shell && htui.shell.onKey && htui.shell.onKey(e) === true) { e.preventDefault(); return; }
     if (!e.ctrlKey || !e.altKey || !htui.user) return;
     const w = htui.active(); if (!w) return;
@@ -2902,8 +3334,8 @@
       if (dir !== '/') list.append(h('button', { class: 'fp-item', type: 'button', onclick: () => go(path.dir(dir)) }, OS.icon('up', 16), '..（上へ）'));
       const rows = names.filter(n => !n.startsWith('.')).map(n => ({ n: n, p: path.join(dir, n), d: fs.isDir(path.join(dir, n)) })).sort((a, b) => (b.d - a.d) || a.n.localeCompare(b.n));
       rows.forEach(r => {
-        if (!r.d && (o.mode === 'dir' || (o.kinds && !o.kinds.includes(fs.kind(r.p))))) return;
-        const b = h('button', { class: 'fp-item', type: 'button', role: 'option' }, OS.icon(r.d ? 'folder' : fileIcon(r.p), 16), r.n);
+        if (!r.d && (o.mode === 'dir' || (o.kinds && !o.kinds.includes(fs.kind(r.p))) || (o.exts && o.mode !== 'save' && !o.exts.includes(path.ext(r.p))))) return; // exts（9.0）: 拡張子で選ぶ
+        const b = h('button', { class: 'fp-item', type: 'button', role: 'option' }, OS.fileIconEl(r.p, r.d, 18), r.n);
         b.addEventListener('click', () => {
           if (r.d) return go(r.p);
           list.querySelectorAll('.sel').forEach(x => x.classList.remove('sel')); b.classList.add('sel');
@@ -2937,6 +3369,6 @@
       onOpen: done => { finish = done; if (o.mode === 'save') { name.focus(); const i = name.value.lastIndexOf('.'); name.setSelectionRange(0, i > 0 ? i : name.value.length); } }
     });
   };
-  function fileIcon(p) { const k = fs.kind(p); return k === 'other' ? 'file' : k; }
+  function fileIcon(p) { const k = fs.kind(p); return k === 'other' ? 'file' : k === 'htapp' ? 'box' : k; }
   htui.fileIcon = fileIcon;
 })();

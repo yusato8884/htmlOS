@@ -7,7 +7,7 @@
     launch() {
       const user = OS.htui.user, home = OS.users.home(user);
       const admin = () => !!(OS.users.get(user) || {}).admin;
-      const win = OS.htui.open({ title: 'hBackup', icon: 'backup', w: 560, h: 440, app: 'hbackup' });
+      const win = OS.htui.open({ title: 'hBackup', icon: 'backup', w: 580, h: 600, app: 'hbackup' });
       const pane = h('div', { class: 'pane' });
       win.body.append(pane);
       const pick = h('input', { type: 'file', accept: '.json,application/json', id: 'hbk-file-' + win.pid, style: 'display:none' });
@@ -15,7 +15,7 @@
       function collect(scope) {
         const entries = {};
         for (const k of OS.store.keys()) {
-          if (k === 'bootflag') continue;
+          if (k === 'bootflag' || k.indexOf('snap:') === 0) continue; // スナップショットは入れない（9.0）
           if (scope === 'home' && !(k === 'f:' + home || k.startsWith('f:' + home + '/'))) continue;
           entries[k] = OS.store.get(k);
         }
@@ -57,12 +57,51 @@
             if (!(await ui.confirm('今の htmlOS（全ユーザー・全ファイル・設定）をすべて消して、バックアップの内容に置き換えます。元に戻せません。終わると再起動します。\n\n' + info, { ok: 'すべて置き換えて再起動', danger: true, title: 'システム全体の復元' }))) return;
             if (!(await ui.asRoot('システム全体を復元します。'))) return;
             const old = {}; OS.store.keys().forEach(k => { old[k] = OS.store.get(k); });
-            try { OS.store.wipe(); keys.forEach(k => OS.store.set(k, b.entries[k])); }
+            const snaps = Object.keys(old).filter(k => k.indexOf('snap:') === 0); // スナップショットは残す
+            try { OS.store.wipe(); snaps.forEach(k => OS.store.set(k, old[k])); keys.forEach(k => OS.store.set(k, b.entries[k])); }
             catch (e) { OS.store.wipe(); Object.keys(old).forEach(k => OS.store.set(k, old[k])); throw new Error('容量が足りず復元できませんでした。元の状態に戻しました'); }
             OS.reboot();
           }
         } catch (e) { ui.alert(e.message); }
       });
+      // ---- 復元ポイント（スナップショット。9.0）
+      function snapSection() {
+        const S = OS.snapshot;
+        if (!S) return null;
+        const box = h('div', { class: 'hbk-snaps' });
+        const fill = () => {
+          box.textContent = '';
+          const l = S.list();
+          if (!l.length) box.append(h('p', { class: 'hbk-empty' }, 'まだありません。アップデートの前には自動で作ります。'));
+          l.forEach(x => box.append(h('div', { class: 'st-card hbk-snap' },
+            h('span', { class: 'hbk-sico' }, OS.icon(x.auto ? 'timer' : 'snapshot', 18)),
+            h('div', { class: 'who' }, h('b', null, x.label + (x.auto ? '（自動）' : '')), h('small', null, new Date(x.t).toLocaleString('ja-JP') + ' ・ ' + OS.name + ' ' + x.version + ' ・ ' + fmtSize(x.size))),
+            h('button', { class: 'btn small', type: 'button', disabled: !admin(), onclick: async () => {
+              if (!(await ui.confirm('今の htmlOS（全ユーザー・全ファイル・設定）をすべて消して、「' + x.label + '」（' + new Date(x.t).toLocaleString('ja-JP') + '）の状態に戻します。終わると再起動します。\n\nいまの状態を残したいときは、先に「今の状態を保存」を押してください。', { ok: '戻す', danger: true, title: '復元ポイントに戻す' }))) return;
+              if (!(await ui.asRoot('復元ポイントに戻します。'))) return;
+              try { await S.restore(x.id); } catch (e) { ui.alert(e.message); }
+            } }, '戻す'),
+            h('button', { class: 'btn small', type: 'button', title: '削除', 'aria-label': x.label + ' を削除', disabled: !admin(), onclick: async () => { if (await ui.confirm('「' + x.label + '」を削除しますか?', { ok: '削除', danger: true })) { S.remove(x.id); fill(); } } }, OS.icon('trash', 14)))));
+        };
+        fill();
+        const timerOn = () => OS.init && OS.init.enabled ? OS.init.enabled('snapshot-weekly.timer') : false;
+        const weekly = h('input', { type: 'checkbox', class: 'switch', id: 'hbk-weekly-' + win.pid, disabled: !admin() || !(OS.init && OS.init.has && OS.init.has('snapshot-weekly.timer')), checked: !!timerOn(), onchange: async e => {
+          try { if (e.target.checked) { OS.init.enable('snapshot-weekly.timer', true); await OS.init.start('snapshot-weekly.timer'); } else { OS.init.enable('snapshot-weekly.timer', false); await OS.init.stop('snapshot-weekly.timer'); } }
+          catch (er) { ui.alert(er.message); e.target.checked = !e.target.checked; }
+        } });
+        return h('div', null,
+          h('h3', null, '復元ポイント（スナップショット）'),
+          h('p', null, 'htmlOS の中身をそのまま圧縮して、このストレージの中にとっておきます。うまく動かなくなったときに、その時点へ丸ごと戻せます（PC には書き出しません）。'),
+          h('div', { class: 'st-row' },
+            h('button', { class: 'btn primary', type: 'button', disabled: !admin(), onclick: async ev => {
+              const b = ev.currentTarget; b.disabled = true;
+              try { const name = await ui.prompt('復元ポイントの名前', '手動（' + new Date().toLocaleDateString('ja-JP') + '）', { title: '今の状態を保存' }); if (name == null) return; const it = await S.create({ label: name }); ui.toast('作りました（' + fmtSize(it.size) + '）'); fill(); }
+              catch (e) { ui.alert(e.message); } finally { b.disabled = false; }
+            } }, OS.icon('snapshot', 16), '今の状態を保存'),
+            h('label', { class: 'hbk-weekly' }, weekly, '毎週日曜 12:00 に自動で作る')),
+          admin() ? null : h('p', { class: 'note-warn' }, '作る・戻すには管理者のアカウントが必要です。'),
+          box);
+      }
       function render() {
         pane.textContent = '';
         const full = JSON.stringify(collect('full')).length, mine = JSON.stringify(collect('home')).length;
@@ -73,6 +112,7 @@
             h('button', { class: 'btn primary', type: 'button', onclick: () => exportIt('home') }, OS.icon('download', 16), '書き出す')),
           h('div', { class: 'st-card' }, h('div', { class: 'who' }, h('b', null, 'システム全体'), h('small', null, '全ユーザー・設定・/sys・パッケージ ・ 約 ' + fmtSize(full) + ' ・ root のパスワードが必要')),
             h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await ui.asRoot('システム全体をバックアップします。')) exportIt('full'); } }, OS.icon('download', 16), '書き出す')),
+          snapSection(),
           h('h3', null, '復元（PCから読み込む）'),
           h('p', null, 'バックアップファイル（.json）を選ぶと、中身の種類（ホーム／システム全体）を見て確認画面を出します。'),
           h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => pick.click() }, OS.icon('upload', 16), 'バックアップファイルを選ぶ'), pick),

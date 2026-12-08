@@ -53,7 +53,7 @@
         rows.forEach(e => {
           const s = sumOf(e), nm = e.name.slice(e.name.lastIndexOf('/') + 1);
           const tr = h('tr', { class: 'ha-row' + (sel.has(e.name) ? ' cur' : ''), tabindex: 0, 'data-name': e.name, title: e.unsafe ? '危ない名前（.. を含む）なので展開しません' : e.name },
-            h('td', null, h('span', { class: 'ha-nm' }, OS.icon(e.dir ? 'folder' : e.link != null || e.linkRaw ? 'share' : OS.htui.fileIcon(nm), 16), nm + (e.link != null ? ' → ' + e.link : ''), e.unsafe ? h('b', { class: 'ha-bad' }, ' ⚠') : null)),
+            h('td', null, h('span', { class: 'ha-nm' }, (e.link != null || e.linkRaw ? OS.icon('share', 16) : OS.fileIconEl(nm, !!e.dir, 18)), nm + (e.link != null ? ' → ' + e.link : ''), e.unsafe ? h('b', { class: 'ha-bad' }, ' ⚠') : null)),
             h('td', { class: 'num' }, e.dir ? s[2] + ' 個' : A.fmtSize(s[0])),
             h('td', { class: 'num ha-cs', hidden: arc.format !== 'zip' }, e.dir ? '' : A.fmtSize(s[1])),
             h('td', { class: 'num' }, fmtDate(e.mtime)));

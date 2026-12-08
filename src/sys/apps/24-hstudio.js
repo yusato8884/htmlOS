@@ -26,8 +26,11 @@
       "      const win = OS.htui.open({ title: '{{name}}', icon: '{{icon}}', w: 460, h: 340, app: '{{id}}', buttons: [",
       "        { icon: 'info', title: 'このアプリについて', onclick: () => ui.alert('{{name}} {{version}}\\nHTUi Studio で作りました', '{{name}}') }",
       "      ] });",
-      "      let n = 0;",
-      "      const count = h('div', { style: 'font:600 48px/1 var(--mono)' }, '0');",
+      "      // アプリのデータは OS.appData（~/.htappdata/{{id}}/。全体の設定は sysJson / sysSaveJson で /etc/htapp/{{id}}/）",
+      "      const data = OS.appData('{{id}}');",
+      "      let n = data.json('state.json', { n: 0 }).n;",
+      "      const save = () => data.saveJson('state.json', { n: n });",
+      "      const count = h('div', { style: 'font:600 48px/1 var(--mono)' }, String(n));",
       "      const step = h('input', { type: 'range', min: 1, max: 10, value: 1, 'aria-label': '増やす数' });",
       "      const sw = h('input', { type: 'checkbox', class: 'switch', id: '{{id}}-dark-' + win.pid });",
       "      const box = h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;padding:16px' },",
@@ -35,8 +38,8 @@
       "        h('label', null, '増やす数 ', step),",
       "        h('label', null, sw, '暗い背景'),",
       "        h('div', { style: 'display:flex;gap:8px' },",
-      "          h('button', { class: 'btn primary', type: 'button', onclick: () => { n += +step.value; count.textContent = n; } }, '数える'),",
-      "          h('button', { class: 'btn', type: 'button', onclick: async () => { if (await ui.confirm('0 に戻しますか?')) { n = 0; count.textContent = n; } } }, 'リセット')));",
+      "          h('button', { class: 'btn primary', type: 'button', onclick: () => { n += +step.value; count.textContent = n; save(); } }, '数える'),",
+      "          h('button', { class: 'btn', type: 'button', onclick: async () => { if (await ui.confirm('0 に戻しますか?')) { n = 0; count.textContent = n; save(); } } }, 'リセット')));",
       "      sw.addEventListener('change', () => { box.style.background = sw.checked ? '#1d2026' : ''; box.style.color = sw.checked ? '#fff' : ''; });",
       "      win.body.append(box);",
       "      return win;",
@@ -122,6 +125,20 @@
       return { dir: dir, meta: meta };
     },
     saveMeta(fsx, proj) { fsx.write(proj.dir + '/project.json', JSON.stringify(proj.meta, null, 2) + '\n'); },
+    // SDK 4.1: 画像のアイコン（project.json の iconImage にプロジェクトの中のファイル名。icon.png など）
+    iconPath(fsx, proj) { const f = proj.meta.iconImage; if (!f || !/^icon\.(png|webp|jpe?g|svg)$/i.test(f)) return null; const p = proj.dir + '/' + f; try { return fsx.isFile(p) ? p : null; } catch (e) { return null; } },
+    iconData(fsx, proj) { const p = S.iconPath(fsx, proj); if (!p) return null; try { const c = fsx.read(p); return /^data:image\//.test(c) ? c : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(c); } catch (e) { return null; } },
+    // 画像を選んで確かめ、プロジェクトに icon.<拡張子> として入れる
+    async setIcon(fsx, proj, src) {
+      const raw = fsx.read(src), u8 = /^data:/.test(raw) ? OS.iconBytes(raw) : new TextEncoder().encode(raw);
+      const c = await OS.iconCheck(u8, src);
+      for (const e of ['png', 'webp', 'jpg', 'jpeg', 'svg']) { const q = proj.dir + '/icon.' + e; if (fsx.exists(q)) fsx.rm(q); }
+      const name = 'icon.' + c.kind;
+      fsx.write(proj.dir + '/' + name, c.dataUrl, { bin: true });
+      proj.meta.iconImage = name; S.saveMeta(fsx, proj);
+      return c;
+    },
+    clearIcon(fsx, proj) { const p = S.iconPath(fsx, proj); if (p) fsx.rm(p); delete proj.meta.iconImage; S.saveMeta(fsx, proj); },
     list(fsx, user) {
       const d = S.projectsDir(user);
       if (!fsx.isDir(d)) return [];
@@ -156,6 +173,7 @@
       finally { OS._loading = prevLoading; }
       if (m.type === 'app') {
         if (!OS.apps[m.id]) { b.log.push({ lv: 'err', s: 'ID「' + m.id + '」のアプリが登録されませんでした' }); b.ok = false; return b; }
+        const icd = S.iconData(fsx, proj); if (icd && !OS.apps[m.id].iconImage) OS.apps[m.id].iconImage = icd;
         if (OS.htui && OS.htui.refreshApps) OS.htui.refreshApps();
         if (opt.launch !== false) {
           if (!OS.htui.running || !OS.htui.user) { b.log.push({ lv: 'warn', s: 'HTUi が起動していないので、登録だけしました（htui start のあと launch ' + m.id + '）' }); return b; }
@@ -187,19 +205,40 @@
       },
       guide: () => 'https://yusato8884.github.io/htmlOS/hStore/README.md' // hBrowser で開く
     },
-    // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json と app.js（ビルドしたもの）を書く
-    package(fsx, proj, info) {
+    // 9.2: パッケージの ID（manifest の id）。hStore に送信したらその ID、まだなら local.studio.<アプリの ID>
+    pkgId: proj => proj.meta.pkgId && S.store.idRe.test(proj.meta.pkgId) ? proj.meta.pkgId : 'local.studio.' + proj.meta.id,
+    manifest(proj, info) {
+      const m = proj.meta;
+      info = info || {};
+      return { id: info.id || S.pkgId(proj), name: m.name, version: m.version, type: m.type, app: m.id, desc: m.desc || '', author: info.author || m.author || OS.htui.user || '（不明）', license: info.license || m.license || 'MIT',
+        icon: m.icon, color: m.color, permissions: info.permissions || [], minOS: OS.version, main: 'app.js' };
+    },
+    // .htapp を作る（ビルドして manifest.json・app.js・アイコンを ZIP に）→ build/<アプリの ID>.htapp にも書く。{ ok, log, code, u8, manifest, out }
+    async htapp(fsx, proj, info) {
       const b = S.build(fsx, proj), m = proj.meta;
       if (!b.ok) return b;
+      const man = S.manifest(proj, info), ip = m.type === 'app' && S.iconPath(fsx, proj);
+      const icon = ip ? { name: path.base(ip).toLowerCase().replace('.jpeg', '.jpg'), bytes: OS.htapp.bytes(fsx.read(ip)) } : null;
+      b.u8 = await OS.htapp.build({ manifest: man, code: b.code, icon: icon });
+      b.manifest = Object.assign({}, man, icon ? { iconImage: icon.name } : {}); b.icon = icon;
+      b.htapp = proj.dir + '/build/' + m.id + '.htapp';
+      OS.htapp.write(fsx, b.htapp, b.u8);
+      b.log.push({ lv: 'ok', s: '.htapp を作りました: ' + b.htapp + '（' + Math.max(1, Math.round(b.u8.length / 1024)) + ' KB' + (icon ? '・アイコン ' + icon.name : '') + '）' });
+      return b;
+    },
+    // 申請するパッケージを作る: プロジェクトの hstore/<ID>/ に manifest.json・app.js・アイコン（審査ツールと同じ形）と <ID>.zip（= .htapp）を書く
+    async package(fsx, proj, info) {
       if (!S.store.idRe.test(info.id) || info.id.length > 64) throw new Error('ID は com.example.appname のような形にしてください（英小文字・数字・-、ドットで 3 つ以上）');
-      const man = { id: info.id, name: m.name, version: m.version, type: m.type, app: m.id, desc: m.desc || '', author: info.author, license: info.license,
-        icon: m.icon, color: m.color, permissions: info.permissions || [], minOS: OS.version, main: 'app.js' };
-      const dir = proj.dir + '/hstore/' + info.id;
+      const b = await S.htapp(fsx, proj, info);
+      if (!b.ok) return b;
+      const man = b.manifest, dir = proj.dir + '/hstore/' + info.id;
       fsx.mkdir(dir, { parents: true });
+      for (const e of ['png', 'webp', 'jpg', 'jpeg', 'svg']) { const q = dir + '/icon.' + e; if (fsx.exists(q)) fsx.rm(q); }
+      if (b.icon) { fsx.write(dir + '/' + b.icon.name, fsx.read(S.iconPath(fsx, proj)), { bin: true }); b.iconFile = dir + '/' + b.icon.name; }
       fsx.write(dir + '/manifest.json', JSON.stringify(man, null, 2) + '\n');
       fsx.write(dir + '/app.js', b.code);
-      b.manifest = man; b.dir = dir;
-      b.log.push({ lv: 'ok', s: '申請するパッケージを作りました: ' + dir + '/（manifest.json・app.js）' });
+      b.dir = dir;
+      b.log.push({ lv: 'ok', s: '申請するパッケージを作りました: ' + dir + '/（manifest.json・app.js' + (b.icon ? '・' + b.icon.name : '') + '）' });
       return b;
     },
     // 申請の Issue の本文。長すぎて URL に入らないときは null（zip を添付してもらう）
@@ -214,7 +253,7 @@
         '### 説明・権限が必要な理由', note || '（なし）', '',
         '### manifest.json', '```json', JSON.stringify(man, null, 2), '```', ''
       ];
-      if (attach) L.push('### app.js', '**manifest.json と app.js を入れた zip（' + man.id + '.zip）を、この下にドラッグして添付してください。**', '');
+      if (attach) L.push('### app.js', '**manifest.json と app.js' + (man.iconImage ? '・' + man.iconImage : '') + ' を入れた zip（' + man.id + '.zip）を、この下にドラッグして添付してください。**', '');
       else L.push('### app.js', f + 'js', code.replace(/\n$/, ''), f, '');
       L.push('- [x] 審査条件（hStore/README.md）を読みました', '- [x] 自分で作ったアプリで、公開してよいものです');
       return L.join('\n');
@@ -222,11 +261,12 @@
     issueUrl(man, body) {
       return 'https://github.com/' + S.store.repo + '/issues/new?labels=hstore-submission&title=' + encodeURIComponent('[hStore 申請] ' + man.name + ' ' + man.version + '（' + man.id + '）') + '&body=' + encodeURIComponent(body);
     },
-    // インストール: /apps にパッケージとして入れる（user は root か、asRoot で確認したあとの 'root'）
-    install(fsx, proj, user) {
-      const b = S.build(fsx, proj);
+    // インストール: .htapp を作って /apps に入れる（user は root か、asRoot で確認したあとの 'root'）
+    async install(fsx, proj, user) {
+      OS.pkg._admin(user);
+      const b = await S.htapp(fsx, proj);
       if (!b.ok) return b;
-      const n = OS.pkg.install(proj.meta.id + '.js', b.code, user);
+      const n = await OS.pkg.install(b.manifest.id + '.htapp', b.u8, user);
       b.log.push({ lv: 'ok', s: 'インストールしました: /apps/' + n + '（hStore の「インストール済み」から削除できます）' });
       b.pkg = n;
       return b;
@@ -243,6 +283,9 @@
     '<h2 id="mars">SDK 4（Mars）で増えたもの</h2><pre>htui.search(\'文字\')            検索（Alt+Space）を開く\nhtui.searchProviders.push({ id, name, find(q) { return [{ title, sub, icon, run() {} }] } })\nwin.snap(\'l3\' | \'c3\' | \'r3\' | \'l23\' | \'r23\')   3 分割・3 分の 2 に並べる\nhtui.snapAssist([\'right\'], [win])  空いた場所に入れるウィンドウを選ばせる\nconst s = tty.screen(); s.fixed(true); s.size()  → { cols, rows }\n  key() に alt・F1〜F12・click（row, col）・resize・改行入りの貼り付けが届く</pre>' +
     '<p>目次: <a href="#app">アプリ</a> ・ <a href="#win">ウインドウ</a> ・ <a href="#cap">キャプションボタン</a> ・ <a href="#wv">WebView</a> ・ <a href="#ui">ダイアログ</a> ・ <a href="#venus">部品</a> ・ <a href="#cmd">コマンド</a> ・ <a href="#de">デスクトップ環境</a></p>' +
     '<h2 id="app">アプリ</h2><pre>OS.registerApp({ id, name, icon, color, desc, launch(arg) { … return win; } })</pre><p>icon は htmlOS のアイコン名（grid, terminal, edit, globe, star, code …）。</p>' +
+    '<p><b>.htapp（9.2）</b>: アプリは manifest.json・app.js・アイコンの画像を入れた ZIP（拡張子 .htapp）で配ります。「インストール」と「hStore に送信」で build/&lt;ID&gt;.htapp ができます。</p>' +
+    '<h2 id="data">アプリのデータ（SDK 4.1）</h2><pre>const data = OS.appData(\'アプリの ID\');\ndata.json(\'state.json\', 既定値) / data.saveJson(\'state.json\', obj)   // ~/.htappdata/&lt;ID&gt;/（ユーザーごと）\ndata.read / write / exists / remove / list\ndata.sysJson / sysSaveJson / sysRead / sysWrite                  // /etc/htapp/&lt;ID&gt;/（全体。書くのは root だけ）</pre><p>パッケージのアプリは、データをここに保存します（hStore の審査条件）。アプリを消してもデータは残ります。</p>' +
+    '<p><b>画像のアイコン（SDK 4.1）</b>: <code>iconImage</code> に <code>data:image/png;base64,…</code>（png・jpeg・webp・gif・svg+xml）か hFS の画像のパスを渡すと、ランチャーなどに画像で出ます。HTUi Studio では「プロジェクトの設定」→「画像を選ぶ…」で入れられ、インストールと hStore への送信にも入ります（正方形・64〜1024 px・100 KB まで）。読めないときは icon と color で描きます。</p>' +
     '<h2 id="win">ウインドウ</h2><pre>const win = OS.htui.open({ title, icon, w, h, app, parent, dialog, buttons })\nwin.body.append(…)   win.setTitle(t)   win.close()   win.focus()\nwin.onClose = async () =&gt; true / false   win.onDispose = () =&gt; …</pre><p>parent を渡すと子ウインドウ（親の操作をふさぐ）。dialog: true で最小化・最大化なし。</p>' +
     '<h2 id="cap">キャプションボタン</h2><pre>OS.htui.open({ …, buttons: [{ icon: \'play\', label: \'実行\', title: \'実行する\', onclick(e, on) {} },\n  { icon: \'shield\', toggle: true, on: false, onclick(e, on) {} }] })\nconst b = win.addButton({ icon: \'star\', title: \'お気に入り\', onclick() {} })\nb.active = true; b.disabled = true; b.setIcon(\'x\'); b.remove()</pre>' +
     '<h2 id="wv">WebView</h2><pre>const wv = OS.htui.WebView({ proxy: false, onnavigate(url) {}, onload(url) {}, ontitle(t) {}, onstatus(t) {}, onmessage(data) {} })\nwv.attach(win)          // ウインドウに入れる（閉じると片づく）\nwv.go(\'https://example.com/\')   wv.go(\'~/Documents/welcome.html\')\nwv.html(\'&lt;h1&gt;Hello&lt;/h1&gt;\')   wv.back()   wv.forward()   wv.reload()   wv.post(data)</pre><p>onnavigate を渡さないと、リンクを押したときに WebView がそのまま移動します。ページからは parent.postMessage(…) で onmessage に届きます。</p>' +
@@ -321,7 +364,7 @@
         main.classList.toggle('hx-empty', !has);
         win.setTitle(has ? proj.meta.name + ' — HTUi Studio' : 'HTUi Studio');
         scheme.textContent = '';
-        if (has) scheme.append(h('span', { class: 'app-ico', style: 'width:18px;height:18px;border-radius:5px;background:' + (proj.meta.color || '#5e5c64') }, OS.icon(proj.meta.icon, 12)), ' ' + proj.meta.name, h('span', { class: 'hx-dim' }, ' ▸ ' + OS.name + ' ・ ' + TYPES[proj.meta.type].label));
+        if (has) scheme.append(projIcon(proj, 18, 5, 12), ' ' + proj.meta.name, h('span', { class: 'hx-dim' }, ' ▸ ' + OS.name + ' ・ ' + TYPES[proj.meta.type].label));
         paintNav(); paintInsp();
         if (!has) welcome();
       }
@@ -339,7 +382,7 @@
             h('button', { class: 'btn primary', type: 'button', onclick: () => newProject() }, OS.icon('plus', 16), '新しいプロジェクト'),
             h('button', { class: 'btn', type: 'button', onclick: () => openProject() }, OS.icon('folder', 16), 'プロジェクトを開く')),
           recent.length ? h('div', { class: 'hx-recent' }, h('h3', null, '~/Projects'), recent.map(p => h('button', { class: 'hx-ritem', type: 'button', onclick: () => open(p.dir) },
-            h('span', { class: 'app-ico', style: 'width:30px;height:30px;border-radius:8px;background:' + (p.meta.color || '#5e5c64') }, OS.icon(p.meta.icon, 18)),
+            projIcon(p, 30, 8, 18),
             h('span', null, h('b', null, p.meta.name), h('br'), h('small', { class: 'hx-dim' }, TYPES[p.meta.type] ? TYPES[p.meta.type].label + ' ・ ' + p.meta.id : p.meta.id))))) : h('p', { class: 'hx-dim' }, 'まだプロジェクトはありません。「新しいプロジェクト」から作れます。'),
           h('p', { class: 'hx-dim' }, 'CLI 版: Terminal で  hstudio help'));
         main.append(w);
@@ -384,12 +427,28 @@
         const fDesc = h('input', { class: 'inp', id: 'hx-desc-' + win.pid, value: m.desc || '' });
         const fIcon = h('select', { class: 'sel', id: 'hx-icon-' + win.pid }, (OS.iconNames || [m.icon]).map(n => h('option', { value: n, selected: n === m.icon }, n)));
         const fColor = h('input', { type: 'color', id: 'hx-color-' + win.pid, value: m.color || '#3584e4' });
-        const prev = h('span', { class: 'app-ico', style: 'width:44px;height:44px;border-radius:11px;background:' + (m.color || '#5e5c64') }, OS.icon(m.icon, 26));
-        const upd = () => { prev.style.background = fColor.value; prev.textContent = ''; prev.append(OS.icon(fIcon.value, 26)); };
+        const prev = h('span', { class: 'app-ico', style: 'width:44px;height:44px;border-radius:11px;background:' + (m.color || '#5e5c64') });
+        const imgInfo = h('small', { class: 'hx-icoinfo' });
+        // SDK 4.1: 画像のアイコンがあればそれ、なければ線のアイコンと色
+        const upd = () => {
+          const d = S.iconData(fsx, proj); prev.textContent = '';
+          prev.classList.toggle('img', !!d); prev.style.background = d ? '' : fColor.value;
+          if (d) prev.append(h('img', { src: d, alt: '' })); else prev.append(OS.icon(fIcon.value, 26));
+          imgInfo.textContent = d ? '画像: ' + m.iconImage + '（線のアイコンと色は、画像を読めないときに使います）' : '画像なし（線のアイコンと色で表示します）';
+          bClear.disabled = !d;
+        };
+        const bPick = h('button', { class: 'btn small', type: 'button', onclick: async () => {
+          const p = await ui.pickFile({ mode: 'open', dir: proj.dir, exts: ['png', 'webp', 'jpg', 'jpeg', 'svg'], title: 'アイコンの画像を選ぶ（正方形・64〜1024 px・100 KB まで）' });
+          if (!p) return;
+          try { const c = await S.setIcon(fsx, proj, p); log('ok', 'アイコンの画像を入れました: ' + m.iconImage + '（' + (c.kind === 'svg' ? 'SVG' : c.w + ' × ' + c.h + ' px') + '）'); upd(); paintAll(); } catch (e) { ui.alert(e.message, 'アイコンの画像'); }
+        } }, OS.icon('image', 14), '画像を選ぶ…');
+        const bClear = h('button', { class: 'btn small', type: 'button', onclick: () => { try { S.clearIcon(fsx, proj); log('ok', 'アイコンの画像を外しました'); upd(); paintAll(); } catch (e) { err(e); } } }, '画像を外す');
         fIcon.addEventListener('change', upd); fColor.addEventListener('input', upd);
+        upd();
         pane.append(
           h('div', { class: 'hx-ihead' }, prev, h('div', null, h('b', null, m.name), h('br'), h('span', { class: 'badge' }, TYPES[m.type].label))),
           field('名前', fName), field('ID', fId), field('版', fVer), field('説明', fDesc), field('アイコン', fIcon), field('色', fColor),
+          m.type === 'app' ? h('div', { class: 'hx-field' }, h('span', null, '画像のアイコン（SDK 4.1・PNG / WebP / JPEG / SVG）'), h('div', { class: 'hx-icorow' }, bPick, bClear), imgInfo) : null,
           h('button', { class: 'btn', type: 'button', onclick: () => {
             if (!/^[a-z][a-z0-9-]*$/.test(fId.value)) { ui.alert('ID は英小文字で始まり、英小文字・数字・- だけにしてください'); return; }
             const oldId = m.id;
@@ -405,6 +464,12 @@
           h('p', null, 'フォルダ: ' + proj.dir));
       }
 
+      // プロジェクトのアイコン（画像があれば画像）
+      function projIcon(p, px, rad, isz) {
+        const d = S.iconData(fsx, p);
+        return d ? h('span', { class: 'app-ico img', style: 'width:' + px + 'px;height:' + px + 'px;border-radius:' + rad + 'px' }, h('img', { src: d, alt: '' }))
+          : h('span', { class: 'app-ico', style: 'width:' + px + 'px;height:' + px + 'px;border-radius:' + rad + 'px;background:' + (p.meta.color || '#5e5c64') }, OS.icon(p.meta.icon, isz));
+      }
       // ---- ファイル
       function openFile(rel) {
         if (!proj) return;
@@ -491,9 +556,9 @@
         if (!proj || !saveAll(true)) return;
         const b = S.build(fsx, proj); logAll(b);
         if (!b.ok) return;
-        if (!(await ui.confirm(proj.meta.name + '（' + proj.meta.id + '.js）を /apps にインストールします。インストールすると、再起動しても使えます。', { ok: 'インストール', title: 'インストール' }))) return;
-        if (!(await ui.asRoot(proj.meta.id + '.js をインストールします。'))) return;
-        try { const r = S.install(fsx, proj, 'root'); r.log.slice(-1).forEach(log); OS.notify({ app: 'HTUi Studio', icon: 'box', title: 'インストールしました', body: proj.meta.name }); }
+        if (!(await ui.confirm(proj.meta.name + '（' + S.pkgId(proj) + '.htapp）を /apps にインストールします。インストールすると、再起動しても使えます。', { ok: 'インストール', title: 'インストール' }))) return;
+        if (!(await ui.asRoot(S.pkgId(proj) + '.htapp をインストールします。'))) return;
+        try { const r = await S.install(fsx, proj, 'root'); r.log.slice(-2).forEach(log); OS.notify({ app: 'HTUi Studio', icon: 'box', title: 'インストールしました', body: proj.meta.name }); }
         catch (e) { err(e); }
       }
 
@@ -502,6 +567,8 @@
         if (!proj || !saveAll(true)) return;
         const b0 = S.build(fsx, proj); logAll(b0);
         if (!b0.ok) return;
+        const ip0 = S.iconPath(fsx, proj);
+        if (ip0) { try { const raw = fsx.read(ip0); await OS.iconCheck(/^data:/.test(raw) ? OS.iconBytes(raw) : new TextEncoder().encode(raw), ip0); } catch (e) { log('err', 'アイコン: ' + e.message + '（プロジェクトの設定で選び直してください）'); return; } }
         const m = proj.meta, cfgPath = OS.users.home(user) + '/.config/hstudio-dev.json';
         let dev = {}; try { dev = JSON.parse(fsx.read(cfgPath)); } catch (e) { /* 初めて */ }
         const prefix = dev.prefix || 'com.' + user.replace(/[^a-z0-9]/g, '') ;
@@ -531,17 +598,18 @@
         try {
           dev.prefix = info.id.split('.').slice(0, -1).join('.'); dev.author = info.author; dev.license = info.license; (dev.ids = dev.ids || {})[m.id] = info.id;
           fsx.mkdir(path.dir(cfgPath), { parents: true }); fsx.write(cfgPath, JSON.stringify(dev, null, 1));
-          const b = S.package(fsx, proj, info); logAll(b);
+          const b = await S.package(fsx, proj, info); logAll(b);
           if (!b.ok) return;
+          if (proj.meta.pkgId !== info.id) { proj.meta.pkgId = info.id; S.saveMeta(fsx, proj); } // インストールのときも同じ ID にする
           let body = S.issueBody(b.manifest, b.code, note.value.trim(), false), url = S.issueUrl(b.manifest, body);
-          if (url.length > 7500) {
-            // URL に入りきらないので zip にして添付してもらう
-            const u8 = await OS.archive.build(OS.archive.gather(fsx, [{ path: b.dir + '/manifest.json', name: info.id + '/manifest.json' }, { path: b.dir + '/app.js', name: info.id + '/app.js' }]), 'zip');
+          if (url.length > 7500 || b.icon) {
+            // URL に入りきらない・画像のアイコンがある → .htapp（ZIP）を <ID>.zip として添付してもらう（GitHub は .htapp を添付できないので .zip に）
+            const u8 = b.u8;
             const zp = proj.dir + '/hstore/' + info.id + '.zip';
             fsx.write(zp, 'data:application/zip;base64,' + OS.archive.bytesToB64(u8), { bin: true });
             const a = h('a', { href: URL.createObjectURL(new Blob([u8], { type: 'application/zip' })), download: info.id + '.zip' }); document.body.append(a); a.click(); a.remove();
             body = S.issueBody(b.manifest, b.code, note.value.trim(), true); url = S.issueUrl(b.manifest, body);
-            log('warn', 'app.js が大きいので zip にしました: ' + zp + '（PC にもダウンロードしました）。開いた Issue に zip をドラッグして添付してください');
+            log('warn', (b.icon ? 'アイコンの画像があるので' : 'app.js が大きいので') + ' zip にしました: ' + zp + '（PC にもダウンロードしました）。開いた Issue に zip をドラッグして添付してください');
           }
           window.open(url, '_blank', 'noopener');
           log('ok', 'GitHub に申請の Issue を開きました。内容を確かめて「Submit new issue」を押すと申請が届きます');

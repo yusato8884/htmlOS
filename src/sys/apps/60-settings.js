@@ -128,8 +128,21 @@
                 if (f) { try { setWall(OS.htui.fs.dataURL(f)); } catch (e) { OS.ui.alert(e.message); } }
               } }, OS.icon('folder', 16), 'hFS の画像…'),
               h('small', null, '長い辺が 1920px より大きい画像は縮めて保存します（~/.config/wallpaper）')),
+            // 9.0: テーマ（ライト・ダーク・自動）
+            h('h3', null, 'テーマ'),
+            h('div', { class: 'st-themes' }, [['light', 'ライト', 'sun', '明るいウインドウ'], ['dark', 'ダーク', 'moon', '暗いウインドウ'], ['auto', 'システムに合わせる', 'monitor', 'ブラウザー・OS の設定どおり'], ['time', '時刻で切り替え', 'clock', '夜のあいだだけダーク']].map(t =>
+              h('label', { class: 'st-card st-theme' + ((p.theme || 'light') === t[0] ? ' on' : '') },
+                h('input', { type: 'radio', name: 'st-theme-' + win.pid, id: 'st-theme-' + t[0], checked: (p.theme || 'light') === t[0], onchange: () => { OS.htui.setPrefs({ theme: t[0] }); show('look'); } }),
+                h('span', { class: 'st-tico' }, OS.icon(t[2], 18)), h('span', { class: 'who' }, h('b', null, t[1]), h('small', null, t[3]))))),
+            (p.theme || 'light') === 'time' ? h('div', { class: 'st-row' }, 'ダークにする時間:',
+              h('input', { class: 'inp st-time', type: 'time', id: 'st-dark-from', value: p.darkFrom || '18:00', onchange: e => OS.htui.setPrefs({ darkFrom: e.target.value || '18:00' }) }), '〜',
+              h('input', { class: 'inp st-time', type: 'time', id: 'st-dark-to', value: p.darkTo || '06:00', onchange: e => OS.htui.setPrefs({ darkTo: e.target.value || '06:00' }) }),
+              h('small', null, 'いまは ' + (OS.htui.isDark() ? 'ダーク' : 'ライト') + ' です')) : null,
             h('h3', null, 'アクセントカラー'),
-            h('div', { class: 'st-swatches' }, OS.htui.accents.map(c => h('button', { class: 'st-sw' + ((p.accent || OS.htui.accents[0]) === c ? ' on' : ''), type: 'button', style: 'background:' + c, title: c, 'aria-label': 'アクセントカラー ' + c, onclick: () => { OS.htui.setPrefs({ accent: c }); show('look'); } }))),
+            h('div', { class: 'st-swatches' }, OS.htui.accents.map(c => h('button', { class: 'st-sw' + ((p.accent || OS.htui.accents[0]) === c ? ' on' : ''), type: 'button', style: 'background:' + c, title: c, 'aria-label': 'アクセントカラー ' + c, onclick: () => { OS.htui.setPrefs({ accent: c }); show('look'); } })),
+              // 9.0: 好きな色（一覧にない色）
+              h('label', { class: 'st-sw st-swc' + (p.accent && !OS.htui.accents.includes(p.accent) ? ' on' : ''), title: '好きな色を選ぶ', style: p.accent && !OS.htui.accents.includes(p.accent) ? 'background:' + p.accent : null },
+                OS.icon('plus', 14), h('input', { type: 'color', id: 'st-accent-custom', 'aria-label': '好きなアクセントカラー', value: p.accent && /^#[0-9a-f]{6}$/i.test(p.accent) ? p.accent : '#3584e4', onchange: e => { OS.htui.setPrefs({ accent: e.target.value }); show('look'); } }))),
             h('h3', null, 'デスクトップ環境'),
             h('div', { class: 'st-sessions' }, Object.values(OS.sessions).filter(s => !s.hidden).map(s => {
               const cur = OS.hdm.sessionFor(OS.htui.user) === s.id;

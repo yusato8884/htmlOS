@@ -31,16 +31,35 @@
         { icon: 'shield', title: 'プロキシモード（埋め込みを拒否するサイトも表示）', toggle: true, on: !!cfg.proxy, onclick: (e, on) => setProxy(on) }
       ] });
       const hist = []; let hi = -1, cur = 'about:home';
+      let alerts = Promise.resolve();
+      // 権限の確認の帯（8.1.2）。いくつか来たら順番に聞く。答えずにほかのページへ移ったら、今回は許可しない（覚えない。次に来たときにまた聞く）
+      const permBar = h('div', { class: 'hb-hint hb-permbar', role: 'alert', hidden: true });
+      const permQ = [];
+      function permAsk(q) { return new Promise(res => { permQ.push({ q: q, res: res }); if (permQ.length === 1) permShow(); }); }
+      function permShow() {
+        const it = permQ[0];
+        if (!it) { permBar.hidden = true; return; }
+        const ans = v => { if (permQ[0] !== it) return; permQ.shift(); it.res(v); permShow(); };
+        const b = (label, v, cls) => h('button', { class: 'btn small' + (cls ? ' ' + cls : ''), type: 'button', onclick: () => ans(v) }, label);
+        permBar.textContent = '';
+        permBar.title = '選んだことは覚えておき、☆ メニューの「このサイトの権限」で変えられます';
+        permBar.append(OS.icon('shield', 14),
+          h('span', { class: 'grow' }, h('b', null, it.q.origin.replace(/^https?:\/\//, '')), ' が「', h('b', null, it.q.label), '」を使おうとしています', permQ.length > 1 ? '（ほかに ' + (permQ.length - 1) + ' 件）' : ''),
+          b('ブロック', 'block'), b('今回だけ許可', 'once'), b('許可', 'allow', 'primary'),
+          h('button', { class: 'tbtn', type: 'button', title: 'あとで（今回は許可しない）', 'aria-label': '権限の確認を閉じる', onclick: () => ans('dismiss') }, OS.icon('x', 14)));
+        permBar.hidden = false;
+      }
+      function permClear() { while (permQ.length) permQ.shift().res('dismiss'); permBar.hidden = true; }
       const url = h('input', { class: 'inp hb-url', id: 'hb-url-' + win.pid, placeholder: 'URL、検索語、または hFS のパス（/home/…）', 'aria-label': 'アドレス', spellcheck: 'false' });
       const status = h('span', { class: 'grow' });
       const wv = OS.htui.WebView({
         proxy: cfg.proxy, label: 'ページ',
         siteData: home + '/.config/hbrowser-sitedata.json', // プロキシモードのページの cookie と localStorage を保存する（7.4.3）。権限も（8.1）
         // サイトが権限（カメラ・位置情報など）を初めて使うとき、許可するか聞く（8.1）。'allow'（覚える）/ 'once'（今回だけ）/ 'block'（覚える）
-        onpermission: q => ui.modal({ parent: win, title: '権限のリクエスト', width: 440, body: [
-          h('div', { class: 'hb-perm-ask' }, OS.icon('shield', 28), h('p', null, h('b', null, q.origin.replace(/^https?:\/\//, '')), ' が「', h('b', null, q.label), '」を使おうとしています。')),
-          h('p', { class: 'modal-msg' }, '選んだことは覚えておき、☆ メニューの「このサイトの権限」で変えられます。')],
-          buttons: [{ label: 'ブロック', value: 'block', cancel: true }, { label: '今回だけ許可', value: 'once' }, { label: '許可', primary: true, value: 'allow' }] }).then(v => v || 'block'),
+        //   8.1.2: ウインドウをふさがないよう、ページの上の帯で聞く（Chrome の吹き出しと同じ）
+        onpermission: q => permAsk(q),
+        // ページの alert()（8.1.2）。続けて出されたら順番に
+        onalert: (text, og) => { alerts = alerts.then(() => ui.modal({ parent: win, title: (og ? og.replace(/^https?:\/\//, '') : 'このページ') + ' からのメッセージ', width: 440, body: [h('p', { class: 'modal-msg hb-alert-msg' }, text)], buttons: [{ label: 'OK', primary: true, value: true }] })).catch(() => {}); },
         onstatus: t => { status.textContent = t; },
         onnavigate: u => go(u),
         ondownload: u => download(u),
@@ -79,6 +98,7 @@
         h('button', { class: 'btn small primary', type: 'button', onclick: () => setProxy(true) }, 'プロキシをオンにする'),
         h('button', { class: 'tbtn', type: 'button', title: '閉じる', 'aria-label': '案内を閉じる', onclick: () => { ddgHintOff = true; ddgHint.hidden = true; } }, OS.icon('x', 14)));
       wv.el.before(ddgHint);
+      wv.el.before(permBar);
       const isDdg = u => { try { return /(^|\.)duckduckgo\.com$/.test(new URL(u).hostname); } catch (e) { return false; } };
       win.body.append(h('div', { class: 'statusbar' }, status));
 
@@ -126,6 +146,7 @@
         u = String(u || '').trim();
         u = !u || u === 'about:home' ? 'about:home' : u === 'about:hbrowser' ? u : wv.resolve(u);
         if (push !== false) { hist.splice(hi + 1); hist.push(u); hi = hist.length - 1; }
+        permClear();
         cur = u; url.value = u === 'about:home' || u === 'about:hbrowser' ? '' : u;
         paint(); status.textContent = '';
         homeTry = false;
@@ -142,7 +163,7 @@
         if (iv) iv.hide();
         if (u === 'about:home') return homePage(true); // ネットにつながっていない
         if (u === 'about:hbrowser') return homePage();
-        return wv.load(u).then(() => { if (wv.url && wv.url !== cur) { cur = wv.url; url.value = cur; } });
+        return wv.load(u).then(() => { if (wv.url && wv.url !== cur && cur === u) { cur = wv.url; url.value = cur; hist[hi] = cur; win.setTitle(cur.replace(/^https?:\/\//, '') + ' — hBrowser'); } }); // 転送されたら、最後の URL にする
       }
 
       // Markdown のページ（8.0。hStore の審査条件など）: 取ってきて hMark と同じ変換で HTML にして表示する

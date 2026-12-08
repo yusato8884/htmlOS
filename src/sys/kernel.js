@@ -156,7 +156,41 @@
     studio: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M9 12l-2.5 2.5L9 17M15 12l2.5 2.5L15 17M13 11.5l-2 6"/>',
     script: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12l2 2-2 2M13 16h3"/>',
     ttt: '<path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>',
-    reversi: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/>'
+    reversi: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor"/>',
+    // 9.0 Canopus: hOffice とシステムの新しい機能
+    doc: '<path d="M6 3h8l4 4v14H6zM14 3v4h4"/><path d="M9 11h6M9 14h6M9 17h4"/>',
+    sheet: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 9h16M4 14h16M10 4v16"/>',
+    slides: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8M7 8h6M7 11h4"/>',
+    bold: '<path d="M7 4h6a3.5 3.5 0 0 1 0 7H7zM7 11h7a3.5 3.5 0 0 1 0 7H7z"/>',
+    italic: '<path d="M10 4h8M6 20h8M14 4l-4 16"/>',
+    underline: '<path d="M7 4v7a5 5 0 0 0 10 0V4M5 21h14"/>',
+    strike: '<path d="M4 12h16M16 6.5C15 5 13.6 4.5 12 4.5c-2.5 0-4 1.3-4 3.2 0 1.4.9 2.3 2.4 2.9M8 17.5c1 1.5 2.4 2 4 2 2.6 0 4.2-1.3 4.2-3.3 0-.8-.2-1.5-.7-2"/>',
+    alignL: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>',
+    alignC: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>',
+    alignR: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
+    alignJ: '<path d="M4 6h16M4 10h16M4 14h16M4 18h16"/>',
+    listUl: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/>',
+    listOl: '<path d="M10 6h10M10 12h10M10 18h10M4 4.5h1.5V9M4 9h3M4 14.5c.5-.7 2.8-.8 2.8.6 0 1-2.8 2-2.8 3.4h3"/>',
+    indent: '<path d="M4 5h16M10 10h10M10 14h10M4 19h16M4 9l3 3-3 3"/>',
+    outdent: '<path d="M4 5h16M10 10h10M10 14h10M4 19h16M7 9l-3 3 3 3"/>',
+    table: '<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 10h18M3 14.5h18M9 5v14M15 5v14"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+    redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+    fontColor: '<path d="M6 16L11 4h2l5 12M8 12h8"/><path d="M4 20h16" stroke-width="3"/>',
+    marker: '<path d="M14 4l6 6-8 8H6v-6zM4 21h16"/>',
+    fill: '<path d="M5 12l7-7 7 7-7 7zM19 15s2 2.3 2 3.5a2 2 0 0 1-4 0c0-1.2 2-3.5 2-3.5z"/>',
+    shape: '<rect x="3" y="3" width="11" height="11" rx="1"/><circle cx="15" cy="15" r="6"/>',
+    textbox: '<rect x="3" y="4" width="18" height="16" rx="1.5" stroke-dasharray="3 2"/><path d="M8 9h8M12 9v7"/>',
+    pagebreak: '<path d="M6 3v5h12V3M6 21v-5h12v5M3 12h3M9 12h2M13 12h2M18 12h3"/>',
+    present: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M10 7.5l4 2.5-4 2.5zM12 16v4M8 20h8"/>',
+    sum: '<path d="M18 5H6l6 7-6 7h12"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+    clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/>',
+    snapshot: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+    timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/>',
+    seg7: '<path d="M7 4h4M6 6v5M12 6v5M7 12h4M6 13v5M12 13v5M7 19h4M15 4h4M20 6v5M15 12h4M20 13v5M15 19h4"/>'
   };
   OS.iconNames = Object.keys(ICONS).filter(n => n !== 'win');
   OS.icon = function (name, size) {
@@ -196,9 +230,11 @@
     audio: 'mp3 wav ogg oga m4a flac aac opus'.split(' '),
     video: 'mp4 webm ogv mov m4v'.split(' '),
     archive: 'zip tar gz tgz'.split(' '), // 7.3: hArchive で開く
-    pdf: ['pdf'] // 7.4.2: hPlayer で開く
+    pdf: ['pdf'], // 7.4.2: hPlayer で開く
+    doc: ['docx'], sheet: ['xlsx'], slides: ['pptx'], // 9.0: hOffice（hWriter・hCalc・hImpress）で開く
+    htapp: ['htapp'] // 9.2: アプリのパッケージ（hStore でインストール）
   };
-  const MIME = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', zip: 'application/zip', gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', pdf: 'application/pdf' };
+  const MIME = { htapp: 'application/vnd.htmlos.htapp', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', aac: 'audio/aac', opus: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', m4v: 'video/mp4', html: 'text/html', htm: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', zip: 'application/zip', gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', pdf: 'application/pdf', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
   // ファイルが変わったことを知らせる（デスクトップや hFile が表示を更新するため）。まとめて 1 回にする
   const watchers = new Set(); let changedPaths = new Set(), changeTimer = 0;
   function changed(p) {
@@ -1287,6 +1323,8 @@
     // 7.3.1: パッケージ（/apps）は標準のアプリ（/sys/apps）を上書きできない（7.2 までの hStore のサンプル hclock.js が 7.3 の hClock を隠していた）
     const cur = OS.apps[def.id];
     if (def.pkg && cur && !cur.pkg) throw new Error('アプリの ID「' + def.id + '」は標準のアプリ（' + cur.name + '）が使っているので、パッケージでは使えません');
+    // SDK 4.1: 画像のアイコン（data:image/png・jpeg・webp・gif・svg+xml か hFS の画像のパス）
+    if (def.iconImage != null && !(OS.iconImageOk && OS.iconImageOk(def.iconImage))) throw new Error(def.id + ': iconImage は data:image/… の URL か hFS の画像（.png .webp .jpg .gif .svg）のパスにしてください');
     OS.apps[def.id] = def;
   };
   // jsh のコマンドを足す（4.0）。run(args, sh) の sh には print / read / stdin / cwd / abs / fs / cmd / getopts などが入る
@@ -1300,37 +1338,81 @@
   };
 
   // ---------- パッケージ（あとから入れるアプリ。/apps/*.js に置かれ、起動時に読み込まれる）
+  // ---------- パッケージ（9.2: .htapp。中身は /sys/htapp.js）
+  //   /apps/<パッケージの ID>.htapp。アプリの pkg にはそのファイル名が入る
   OS.pkg = {
     dir: '/apps',
     errors: {}, // 起動のときに読み込めなかったパッケージ: 名前 → 理由（hStore に出す）
-    list() { return fs.isDir('/apps') ? fs.list('/apps').filter(n => n.endsWith('.js')) : []; },
-    load(name) { OS._loading = name; try { OS.exec(fs.read('/apps/' + name), '/apps/' + name); } finally { OS._loading = null; } },
+    list() { return fs.isDir('/apps') ? fs.list('/apps').filter(n => n.endsWith('.htapp')) : []; },
+    async load(name) { return OS.htapp.run('/apps/' + name, name); },
     _admin(user) { if (!users.isRoot(user)) throw new Error('パッケージの追加・削除には root 権限が必要です（jsh では su で root になってください）'); },
     _unregister(name) {
       for (const id in OS.apps) if (OS.apps[id].pkg === name) delete OS.apps[id];
       for (const n in OS.commands) if (OS.commands[n].pkg === name) delete OS.commands[n];
       for (const id in OS.sessions) if (OS.sessions[id].pkg === name) delete OS.sessions[id];
     },
-    install(name, code, user) {
+    // 入れる。data は .htapp のバイト列（Uint8Array / ArrayBuffer）か、.js のコードの文字列（.htapp に包んで入れる）
+    //   name は元のファイル名（.js を包むときの ID の手がかり）。opt.id / version / author は .js を包むときの manifest に使う
+    async install(name, data, user, opt) {
       OS.pkg._admin(user);
-      name = String(name).replace(/[^\w.-]/g, '_'); if (!name.endsWith('.js')) name += '.js';
-      if (!/register(App|Command|Session)\s*\(/.test(code)) throw new Error('パッケージではありません（OS.registerApp・OS.registerCommand・OS.registerSession のどれも見つかりません）');
+      opt = opt || {};
+      let u8;
+      if (typeof data === 'string') {
+        if (/^data:/.test(data)) u8 = OS.htapp.bytes(data);
+        else u8 = await OS.htapp.fromJs(data, Object.assign({ file: name ? path.base(String(name)) : null }, opt));
+      } else u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+      const info = await OS.htapp.read(u8, name || 'app.htapp');
+      const m = info.manifest;
+      if (!new RegExp(OS.htapp.types[m.type] + '\\s*\\(').test(info.code)) throw new Error('パッケージではありません（' + m.main + ' に OS.' + OS.htapp.types[m.type] + ' がありません）');
+      const file = m.id + '.htapp', p = '/apps/' + file;
       fs.mkdir('/apps', { parents: true });
-      const old = fs.exists('/apps/' + name) ? fs.read('/apps/' + name) : null;
-      OS.pkg._unregister(name);
-      fs.write('/apps/' + name, code, { owner: user });
-      try { OS.pkg.load(name); delete OS.pkg.errors[name]; }
-      catch (e) { OS.pkg._unregister(name); if (old == null) fs.rm('/apps/' + name); else { fs.write('/apps/' + name, old); try { OS.pkg.load(name); } catch (e2) { /* 元も壊れている */ } } throw new Error('パッケージの読み込みに失敗しました: ' + e.message); }
+      const old = fs.exists(p) ? fs.read(p) : null;
+      OS.pkg._unregister(file);
+      OS.htapp.write(fs, p, u8, { owner: user });
+      try { await OS.pkg.load(file); delete OS.pkg.errors[file]; }
+      catch (e) {
+        OS.pkg._unregister(file);
+        if (old == null) fs.rm(p); else { fs.write(p, old, { bin: true }); try { await OS.pkg.load(file); } catch (e2) { /* 元も壊れている */ } }
+        throw new Error('パッケージの読み込みに失敗しました: ' + e.message);
+      }
       if (OS.htui && OS.htui.refreshApps) OS.htui.refreshApps();
-      return name;
+      return file;
     },
-    remove(name, user) {
+    // 消す。アプリのデータ（~/.htappdata・/etc/htapp）は残す（opt.purge なら /etc/htapp/<ID> も消す）
+    remove(name, user, opt) {
       OS.pkg._admin(user);
+      if (!name.endsWith('.htapp') && fs.exists('/apps/' + name + '.htapp')) name += '.htapp';
       if (!fs.exists('/apps/' + name)) throw new Error(name + ': そのようなパッケージはありません');
+      if (opt && opt.purge) for (const id in OS.apps) if (OS.apps[id].pkg === name) { const d = '/etc/htapp/' + id; try { if (fs.exists(d)) fs.rm(d, { recursive: true }); } catch (e) { /* なければよい */ } }
       fs.rm('/apps/' + name); OS.pkg._unregister(name); delete OS.pkg.errors[name];
       if (OS.htui && OS.htui.refreshApps) OS.htui.refreshApps();
+    },
+    // 9.2: /apps に残っている .js のパッケージ（9.1 まで）を .htapp に変える。hStore から入れたものはストアの ID と版を引き継ぐ
+    async migrate(log) {
+      if (!fs.isDir('/apps')) return [];
+      const js = fs.list('/apps').filter(n => n.endsWith('.js')), out = [];
+      if (!js.length) return out;
+      const DB = '/var/lib/hstore/installed.json';
+      let db = {}; try { db = JSON.parse(fs.read(DB)) || {}; } catch (e) { /* ない */ }
+      for (const n of js) {
+        try {
+          const code = fs.read('/apps/' + n), sid = Object.keys(db).find(k => db[k].file === n || k + '.js' === n);
+          const m = OS.htapp.guess(code, { file: n, id: sid && OS.htapp.idRe.test(sid) ? sid : null, version: sid && db[sid].version });
+          const u8 = await OS.htapp.build({ manifest: m, code: code });
+          const file = m.id + '.htapp';
+          OS.htapp.write(fs, '/apps/' + file, u8, { owner: 'root' });
+          fs.rm('/apps/' + n);
+          if (sid) db[sid].file = file;
+          out.push(n + ' → ' + file);
+          if (log) await log(n + ' を ' + file + ' に変換しました');
+        } catch (e) { OS.pkg.errors[n] = '.htapp に変換できませんでした: ' + e.message; if (log) await log(n + ': .htapp に変換できませんでした（' + e.message + '）', true); }
+      }
+      if (Object.keys(db).length) { try { fs.write(DB, JSON.stringify(db, null, 1)); } catch (e) { /* 書けない */ } }
+      return out;
     }
   };
+  // 標準のアプリ（/sys/apps/<番号>-<名前>.htapp）を読み込む
+  OS.loadSysApp = function (n) { if (!/\.htapp$/.test(n)) n += '.htapp'; return OS.htapp.run('/sys/apps/' + n, null); };
   OS.launch = function (id, arg) {
     if (!OS.htui || !OS.htui.running || !OS.htui.user) throw new Error('HTUi が起動していません。「htui start」でデスクトップを起動してください');
     const a = OS.apps[id];
@@ -1346,6 +1428,9 @@
     if (k === 'html') return OS.launch('hbrowser', 'hfs:' + p);
     if (path.ext(p) === 'md' && OS.apps.hmd) return OS.launch('hmd', p);
     if (k === 'archive' && OS.apps.harchive) return OS.launch('harchive', p); // 7.3
+    const office = { doc: 'hwriter', sheet: 'hcalc', slides: 'himpress' }[k]; // 9.0
+    if (office && OS.apps[office]) return OS.launch(office, p);
+    if (k === 'htapp' && OS.apps.hstore) return OS.launch('hstore', { install: p }); // 9.2
     const s = fs.stat(p);
     if (s && s.b) throw new Error(path.base(p) + ': このバイナリファイルを開けるアプリがありません');
     return OS.launch('hedit', p);
@@ -1525,14 +1610,18 @@
     const t0 = Date.now(), tty = OS.tty1, label = reboot ? '再起動しています…' : hib ? '休止状態にしています…' : 'シャットダウンしています…';
     tty.pending = null; tty.capture = null; tty.line.style.display = 'none';
     const bar = h('i', { style: 'width:100%' }), msg = h('div', { class: 'sp-msg' });
-    if (gui) OS.root.append(h('div', { id: 'splash', class: 'down', role: 'status' }, OS.mark(120, 'sp-mark'), spinner(), h('div', { class: 'sp-name' }, label)));
+    // 右下に、いま処理しているサービス（8.1.1）
+    const svc = h('div', { class: 'sp-svc', 'aria-live': 'polite' });
+    if (gui) OS.root.append(h('div', { id: 'splash', class: 'down', role: 'status' }, OS.mark(120, 'sp-mark'), OS.imode ? h('div', { class: 'sp-sub' }, 'htmlOS i') : null, spinner(), h('div', { class: 'sp-name' }, label), svc));
     tty.println(); tty.println(label);
     await nap(280);
     if (gui) OS.htui.stop();
     let stopped = [];
-    if (OS.init) { try { stopped = await OS.init.shutdown(); } catch (e) { /* 止められなくても電源は切る */ } }
+    if (OS.init) { try { stopped = await OS.init.shutdown({ onstop: async u => { svc.textContent = u.name + ' を停止しています…'; await nap(70); } }); } catch (e) { /* 止められなくても電源は切る */ } }
     // PC のフォルダ（HDD1）への書き出しが残っていれば、終わるまで待つ
+    svc.textContent = 'ファイルシステムを同期しています…';
     try { await Promise.all([hdd.flush(), BOOT.flushAll ? BOOT.flushAll() : null]); } catch (e) { /* 書けなかった分は通知済み */ }
+    svc.textContent = '';
     const steps = (gui ? ['HTUi を停止しました'] : []).concat(stopped.map(d => d + 'を停止しました')).concat(['アプリを終了しました', 'ユーザーセッションを閉じました', (base.disk ? 'HDD1' : base.idb ? 'HDD2' : 'LocalStorage') + ' ファイルシステムを同期しました'].concat(hdd.mounted ? ['HDD1 を切り離しました'] : []), [reboot ? '再起動します' : '電源を切ります']);
     for (let i = 0; i < steps.length; i++) {
       tty.print('['); tty.print('  OK  ', 'ok'); tty.println('] ' + steps[i]);
@@ -1628,12 +1717,12 @@
 
   // ---------- 起動（起動画面は最低でも約1.2秒表示する。GUIはスプラッシュ、CUIは起動ログ）
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const I_APPS = ['04-welcome.js', '05-installer.js', '06-about.js', '10-terminal.js', '20-hedit.js', '50-hfile.js'];
+  const I_APPS = ['04-welcome.htapp', '05-installer.htapp', '06-about.htapp', '10-terminal.htapp', '20-hedit.htapp', '50-hfile.htapp'];
   // htmlOS i の「htmlOS を試す」: まだ読み込んでいないアプリを読み込む（each(名前) を 1 つごとに呼ぶ）
   OS.loadMoreApps = async function (each) {
-    const all = fs.list('/sys/apps').filter(n => n.endsWith('.js') && !I_APPS.includes(n)), done = [];
+    const all = fs.list('/sys/apps').filter(n => n.endsWith('.htapp') && !I_APPS.includes(n)), done = [];
     for (const n of all) {
-      try { OS.loadFile('/sys/apps/' + n); done.push(n); } catch (e) { /* 読めないアプリは飛ばす */ }
+      try { await OS.loadSysApp(n); done.push(n); } catch (e) { /* 読めないアプリは飛ばす */ }
       if (each) await each(n);
     }
     if (OS.htui && OS.htui.refreshApps) OS.htui.refreshApps();
@@ -1660,18 +1749,23 @@
     const t1 = h('div', { id: 'tty1' }); root.append(t1);
     const tty = OS.tty1 = new Tty(t1);
     let splash = null; const bar = h('i'), msg = h('div', { class: 'sp-msg' });
+    // 右下に、いま起動しているサービス（8.1.1）。htmlOS i のときは、ロゴの下に「htmlOS i」
+    const svc = h('div', { class: 'sp-svc', 'aria-live': 'polite' });
+    const svcOn = async u => { if (splash && splash.isConnected) svc.textContent = u.name + ' を起動しています…'; };
     if (mode === 'gui') {
       // 黒い画面に白い </>。BIOS の Quiet Boot から来たときは、同じ位置にマークがもう出ているので描き直さない
-      splash = h('div', { id: 'splash', class: BOOT.quiet ? 'quiet' : '', role: 'status', 'aria-label': OS.name + ' を起動しています' }, OS.mark(120, 'sp-mark'), spinner());
+      splash = h('div', { id: 'splash', class: BOOT.quiet ? 'quiet' : '', role: 'status', 'aria-label': (OS.imode ? 'htmlOS i' : OS.name) + ' を起動しています' }, OS.mark(120, 'sp-mark'), OS.imode ? h('div', { class: 'sp-sub' }, 'htmlOS i') : null, spinner(), svc);
       root.append(splash);
     }
     // htmlOS i は最小構成: Welcome・インストーラー・Terminal・hedit・hFile だけ。セーフモードと htmlOS i ではパッケージ（/apps）を読み込まない
-    let apps = fs.list('/sys/apps').filter(n => n.endsWith('.js'));
+    // 9.2: アプリは .htapp（ZIP）。/apps に .js のパッケージが残っていたら、読み込む前に .htapp に変える
+    let apps = fs.list('/sys/apps').filter(n => n.endsWith('.htapp'));
     if (OS.imode) apps = apps.filter(n => I_APPS.includes(n));
-    const pkgs = OS.safe || OS.imode ? [] : OS.pkg.list();
+    let pkgs = OS.safe || OS.imode ? [] : OS.pkg.list();
+    const oldJs = OS.safe || OS.imode || !fs.isDir('/apps') ? 0 : fs.list('/apps').filter(n => n.endsWith('.js')).length;
     try { OS.build = (JSON.parse(store.get('meta')) || {}).build || BOOT.build || '?'; } catch (e) { OS.build = BOOT.build || '?'; }
-    const core = ['/sys/init.js', '/sys/ipc.js', '/sys/raid.js', '/sys/procfs.js', '/sys/fb.js', '/sys/cursor.js', '/sys/archive.js', '/sys/iwa.js', '/sys/jsh.js', '/sys/nano.js', '/sys/htui.js', '/sys/hdm.js', '/sys/shells.js'];
-    const total = 2 + core.length + apps.length + pkgs.length; let done = 0;
+    const core = ['/sys/init.js', '/sys/ipc.js', '/sys/raid.js', '/sys/procfs.js', '/sys/fb.js', '/sys/cursor.js', '/sys/archive.js', '/sys/htapp.js', '/sys/snapshot.js', '/sys/office.js', '/sys/iwa.js', '/sys/jsh.js', '/sys/nano.js', '/sys/appicons.js', '/sys/htui.js', '/sys/hdm.js', '/sys/shells.js'];
+    const total = 2 + core.length + apps.length + pkgs.length + oldJs; let done = 0;
     const step = async (s, failed) => {
       if (OS.klog) OS.klog(s, failed ? 3 : 6); else (OS._klog = OS._klog || []).push({ t: Date.now(), msg: s, prio: failed ? 3 : 6 });
       tty.print('['); tty.print(failed ? 'FAILED' : '  OK  ', failed ? 'err' : 'ok'); tty.println('] ' + s);
@@ -1691,11 +1785,12 @@
     await step(base.disk ? 'HDD1（PC のフォルダ「' + base.name + '」）をルートとしてマウントしました' : base.idb ? 'HDD2（IndexedDB）をルートとしてマウントしました' : 'LocalStorage ファイルシステムをマウントしました' + (store.ram ? '（RAMディスク: 再読み込みで消えます）' : ''));
     for (const f of core) { OS.loadFile(f); await step(f + ' を読み込みました'); }
     for (const n of apps) {
-      try { OS.loadFile('/sys/apps/' + n); await step('アプリ ' + n); }
+      try { await OS.loadSysApp(n); await step('アプリ ' + n); }
       catch (e) { await step('アプリ ' + n + ': ' + e.message, true); }
     }
+    if (oldJs) { try { await OS.pkg.migrate((s, f) => step(s, f)); } catch (e) { await step('パッケージの変換: ' + e.message, true); } pkgs = OS.pkg.list(); }
     for (const n of pkgs) {
-      try { OS.pkg.load(n); await step('パッケージ ' + n); }
+      try { await OS.pkg.load(n); await step('パッケージ ' + n); }
       catch (e) { OS.pkg._unregister(n); OS.pkg.errors[n] = e.message; await step('パッケージ ' + n + ': ' + e.message, true); }
     }
     users.ensureRoot();
@@ -1714,9 +1809,10 @@
     OS.mode = mode;
     // init（PID 1）: マルチユーザーのターゲットまでサービスを順に起動する（GUI のサービスは HTUi を出したあと）
     if (OS.init) {
-      try { await OS.init.boot('multi-user.target', async (u, ok, why) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : why === 'timeout' ? 'が 15 秒たっても起動しないので、飛ばしました' : 'を起動できませんでした'), !ok); }, { timeout: 15000, onwait: u => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + u.desc + '（' + u.name + '）を起動しています…', 'dim'); msg.textContent = u.desc + 'を起動しています…'; } }); }
+      try { await OS.init.boot('multi-user.target', async (u, ok, why) => { await step(u.desc + '（' + u.name + '）' + (ok ? 'を起動しました' : why === 'timeout' ? 'が 15 秒たっても起動しないので、飛ばしました' : 'を起動できませんでした'), !ok); }, { timeout: 15000, onstart: svcOn, onwait: u => { tty.print('['); tty.print(' WAIT ', 'dim'); tty.println('] ' + u.desc + '（' + u.name + '）を起動しています…', 'dim'); msg.textContent = u.desc + 'を起動しています…'; } }); }
       catch (e) { await step('init: ' + e.message, true); }
     }
+    svc.textContent = '';
     await step(mode === 'gui' ? (OS.htui && OS.htui.sdk ? OS.htui.sdk.full : 'HTUi') + ' を起動します' : 'tty1 を起動します');
     const rest = 1200 - (Date.now() - t0);
     if (rest > 0) await sleep(rest);
@@ -1726,7 +1822,8 @@
       // htmlOS i はシングルユーザーモード: root で自動ログインし、hwm の上で Welcome を開く
       if (OS.imode) { OS.htui.start('root', 'hwm'); setTimeout(() => { try { OS.launch('welcome'); } catch (e) { /* 開けなくても hwm は使える */ } }, 350); }
       else OS.htui.start();
-      if (OS.init) OS.init.reach('graphical.target').catch(e => OS.klog && OS.klog('graphical.target: ' + e.message, 3));
+      // HTUi のサービス（graphical.target）も、ロゴが消えるまでは右下に出す
+      if (OS.init) OS.init.reach('graphical.target', null, { onstart: svcOn }).then(() => { svc.textContent = ''; }, e => OS.klog && OS.klog('graphical.target: ' + e.message, 3));
       splash.classList.add('out');
       setTimeout(() => splash.remove(), 450);
     }

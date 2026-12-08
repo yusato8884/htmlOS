@@ -15,6 +15,8 @@ labels: hstore-submission
 
 （どんなアプリか、permissions に書いた権限がなぜ必要か）
 
+アイコンの画像（icon.png など）を付けるときは、manifest.json に `"iconImage": "icon.png"` を書き、manifest.json・app.js・画像を 1 つの zip にして、この Issue に添付してください（決まりは審査条件の「アイコンの画像」）。
+
 ### manifest.json
 
 ```json
