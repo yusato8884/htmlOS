@@ -4,6 +4,17 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 9.5.0 の新しいところ
+
+- **hBrowser のプロキシモードで IndexedDB が使えるように**: プロキシモードのページ（と hFS の HTML）は「どこのものでもない」オリジンで動くので、これまで `indexedDB.open()` が SecurityError になっていました。そのときは、ページの中で動く IndexedDB を代わりに用意します
+  - データベース・オブジェクトストア・インデックス（unique・multiEntry）・カーソル（next/prev/unique、`continue(key)`・`advance`・`update`・`delete`）・`IDBKeyRange`・トランザクション（abort で元に戻る、エラーで中止）・バージョンの更新（`onupgradeneeded`）・`indexedDB.databases()` に対応しています
+  - 値は構造化複製できるもの（Date・ArrayBuffer・型付き配列・Blob・File・Map・Set など）をそのまま保存できます
+  - 中身はサイトごとに `~/.config/hbrowser-idb/` に保存するので、hBrowser や htmlOS を閉じても残ります。ほかの hBrowser のウインドウとも共有します
+  - ライブラリの **idb** と **Dexie.js** でも動くことを確かめています
+  - 「サイトのデータ」に IndexedDB の数を出し、「見る」でデータベースとオブジェクトストアの中身（はじめの 50 件）を見られます。「消す」で一緒に消えます
+  - 直接モードのサイトは、これまでどおりブラウザ自身の IndexedDB を使います
+  - 同じサイトを 2 つのタブで同時に開いているときは、それぞれのページは開いたときの中身で動きます（もう一方のタブの変更は、再読み込みすると反映されます）
+
 ## htmlOS 9.4.0 の新しいところ（HTUi SDK 5 Jupiter）
 
 - **HTUi SDK 5（Jupiter）: アプリを作るための部品を 45 個**: Windows フォームの「機能別のコントロール」を参考にした部品です（`/sys/components.js`）。`OS.ui.<名前>(opt)` で作って、`el` をウインドウに入れます
@@ -615,4 +626,4 @@ python3 build.py
 
 7.4.x と 8.0.0 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-11-30〜12-01、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（8.0.0 で加えた壁紙・アバター・hStore・審査ツールは、すべてこのリポジトリのために新しく書いたものです）。
 
-8.1.x と 9.0〜9.2 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-12-08、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（9.x で加えた hOffice・.htapp・アイコンの絵・審査ツールの追加分は、すべてこのリポジトリのために新しく書いたものです）。
+8.1.x と 9.0〜9.5 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-12-08〜09、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（9.x で加えた hOffice・.htapp・アイコンの絵・審査ツールの追加分・SDK 5 の部品・開発者ツール・IndexedDB は、すべてこのリポジトリのために新しく書いたものです）。

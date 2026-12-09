@@ -226,14 +226,14 @@
           const l = wv.siteData.list();
           if (!l.length) { box.append(h('p', { class: 'modal-msg' }, '保存してあるサイトのデータはありません。')); return; }
           l.sort((a, b) => a.origin.localeCompare(b.origin)).forEach(s => box.append(h('div', { class: 'hb-sd-row' },
-            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + (s.cookies + (s.server || 0)) + ' 個' + (s.server ? '（うちサーバーの cookie ' + s.server + ' 個）' : '') + '・localStorage ' + s.local + ' 個')),
+            h('span', { class: 'grow' }, h('b', null, s.origin.replace(/^https?:\/\//, '')), h('small', null, 'cookie ' + (s.cookies + (s.server || 0)) + ' 個' + (s.server ? '（うちサーバーの cookie ' + s.server + ' 個）' : '') + '・localStorage ' + s.local + ' 個' + (s.idb ? '・IndexedDB ' + s.idb + ' 個' : ''))),
             h('button', { class: 'btn small', type: 'button', onclick: () => siteDetail(s.origin) }, '見る'),
             h('button', { class: 'btn small', type: 'button', onclick: () => permDialog(s.origin) }, '権限'),
             h('button', { class: 'btn small', type: 'button', onclick: () => { wv.siteData.clear(s.origin); paint(); } }, '消す'))));
         };
         paint();
         ui.modal({ parent: win, title: 'サイトのデータ', width: 460, body: [
-          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie と localStorage（ログインの状態や設定など）です。サーバーの cookie（ログインなど）は、cookie を運べるプロキシ（設定 → ネットワーク）のときだけ保存されます。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
+          h('p', { class: 'modal-msg' }, 'プロキシモードで開いたサイトの cookie・localStorage・IndexedDB（ログインの状態や設定、オフラインのデータなど）です。サーバーの cookie（ログインなど）は、cookie を運べるプロキシ（設定 → ネットワーク）のときだけ保存されます。直接モードのサイトのデータは、ブラウザ自身が保存しています。'), box],
         buttons: [{ label: 'すべて消す', danger: true, value: () => { ui.confirm('保存してあるサイトのデータをすべて消しますか?（ログインしていたサイトは、ログアウトした状態になります）', { ok: 'すべて消す', danger: true }).then(ok => { if (ok) { wv.siteData.clear(); paint(); } }); return ui.KEEP; } }, { label: '閉じる', primary: true, cancel: true, value: true }] });
       }
       // サイトの権限（8.1）: 権限ごとに「許可・確認する・ブロック」を選ぶ
@@ -259,7 +259,18 @@
         const page = Object.keys(d.cookies).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.cookies[k])))));
         const server = d.server.map(c => h('tr', null, h('td', null, h('b', null, c.name)), h('td', null, h('code', null, cut(c.value)), h('br'), h('small', null, (c.host ? '' : '.') + c.domain + c.path + ' ・ ' + fmtExp(c) + (c.http ? ' ・ HttpOnly' : '') + (c.secure ? ' ・ Secure' : '')))));
         const local = Object.keys(d.local).map(k => h('tr', null, h('td', null, h('b', null, k)), h('td', null, h('code', null, cut(d.local[k])))));
-        const body = [].concat(rows('サーバーの cookie', server), rows('ページが書いた cookie', page), rows('localStorage', local));
+        // IndexedDB（9.5）: データベース → オブジェクトストアごとに、はじめの 50 件
+        const idb = [];
+        (d.idb || []).forEach(db => {
+          idb.push(h('h3', { class: 'hb-sd-h' }, 'IndexedDB「' + db.name + '」（バージョン ' + db.version + '）'));
+          if (!db.stores.length) idb.push(h('p', { class: 'modal-msg' }, 'オブジェクトストアはありません。'));
+          db.stores.forEach(st => {
+            const kp = st.keyPath === null ? 'キーは別に指定' : 'keyPath: ' + (Array.isArray(st.keyPath) ? st.keyPath.join(', ') : st.keyPath || '（値そのもの）');
+            idb.push(h('p', { class: 'hb-sd-sub' }, h('b', null, st.name), h('small', null, ' ' + st.count + ' 件・' + kp + (st.autoIncrement ? '・自動の番号' : '') + (st.indexes.length ? '・インデックス ' + st.indexes.join(', ') : '') + (st.count > st.rows.length ? '（はじめの ' + st.rows.length + ' 件）' : ''))));
+            if (st.rows.length) idb.push(h('table', { class: 'tbl hb-sd-tbl' }, h('tbody', null, st.rows.map(r => h('tr', null, h('td', null, h('code', null, cut(r[0]))), h('td', null, h('code', null, cut(r[1]))))))));
+          });
+        });
+        const body = [].concat(rows('サーバーの cookie', server), rows('ページが書いた cookie', page), rows('localStorage', local), idb);
         ui.modal({ parent: win, title: og.replace(/^https?:\/\//, '') + ' のデータ', width: 560, body: body.length ? body : [h('p', { class: 'modal-msg' }, 'データはありません。')],
           buttons: [{ label: '閉じる', primary: true, cancel: true, value: true }] });
       }

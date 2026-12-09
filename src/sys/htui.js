@@ -2206,6 +2206,541 @@
     // ページから外へのリンク（window.open）は hBrowser で開く
     window.open = function (u) { if (u) { try { send({ nav: new URL(String(u), vurl).href }); } catch (e) { /* 無視 */ } } return null; };
   }
+  // IndexedDB（9.5）: プロキシモードのページは「どこのものでもない」オリジンなので、本物の indexedDB は SecurityError になる。
+  //   そのときは、ページの中で動く IndexedDB を用意する。中身はページを開いたときに hBrowser から受け取り、書き換えたら hBrowser に送って
+  //   サイトごとに保存する（~/.config/hbrowser-idb/）。トランザクション・カーソル・インデックス・キーの範囲・バージョンの更新に対応
+  function wvIdb() {
+    // オリジンのないページ（プロキシモードと hFS のページ）では、本物はつかえないか、つかえても閉じると消えてしまう
+    var need = false;
+    try { need = self.origin === 'null'; } catch (e) { need = true; }
+    if (!need) try { indexedDB.open; } catch (e) { need = true; }
+    if (!need) return;
+    var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
+    var clone = function (v) { return structuredClone(v); };
+    var later = function (f) { setTimeout(f, 0); };
+    function DOMErr(name, msg) { var e; try { e = new DOMException(msg || name, name); } catch (x) { e = new Error(msg || name); e.name = name; } return e; }
+    function strList(arr) { var a = arr.slice().sort(); a.contains = function (n) { return a.indexOf(n) >= 0; }; a.item = function (i) { return a[i] == null ? null : a[i]; }; return a; }
+    // ---- イベント
+    function Target() {}
+    Target.prototype.addEventListener = function (t, f) { if (!f) return; this._ls = this._ls || {}; (this._ls[t] = this._ls[t] || []).push(f); };
+    Target.prototype.removeEventListener = function (t, f) { if (this._ls && this._ls[t]) this._ls[t] = this._ls[t].filter(function (x) { return x !== f; }); };
+    Target.prototype.dispatchEvent = function (ev) {
+      var self = this, path = [self], p = self._parent && self._parent();
+      while (p && ev.bubbles) { path.push(p); p = p._parent && p._parent(); }
+      try { Object.defineProperty(ev, 'target', { value: self, configurable: true }); } catch (e) { /* 無視 */ }
+      for (var i = 0; i < path.length && !ev._stop; i++) {
+        var n = path[i];
+        try { Object.defineProperty(ev, 'currentTarget', { value: n, configurable: true }); } catch (e) { /* 無視 */ }
+        var h = n['on' + ev.type];
+        var list = (n._ls && n._ls[ev.type] || []).slice();
+        if (typeof h === 'function') list.unshift(h);
+        list.forEach(function (f) { try { typeof f === 'function' ? f.call(n, ev) : f.handleEvent(ev); } catch (err) { ev._threw = err; setTimeout(function () { throw err; }); } });
+      }
+      return !ev.defaultPrevented;
+    };
+    function mkEvent(type, o) {
+      var ev; try { ev = new Event(type, { bubbles: !!(o && o.bubbles), cancelable: !!(o && o.cancelable) }); } catch (e) { ev = { type: type }; }
+      var sp = ev.stopPropagation; ev.stopPropagation = function () { ev._stop = true; if (sp) try { sp.call(ev); } catch (e) { /* 無視 */ } };
+      ev.stopImmediatePropagation = ev.stopPropagation;
+      for (var k in o || {}) if (k !== 'bubbles' && k !== 'cancelable') try { Object.defineProperty(ev, k, { value: o[k], configurable: true }); } catch (e) { /* 無視 */ }
+      return ev;
+    }
+    // ---- キー
+    function ktype(k) {
+      if (typeof k === 'number') return isNaN(k) ? 0 : 1;
+      if (k instanceof Date) return isNaN(k.getTime()) ? 0 : 2;
+      if (typeof k === 'string') return 3;
+      if (k instanceof ArrayBuffer || (ArrayBuffer.isView && ArrayBuffer.isView(k))) return 4;
+      if (Array.isArray(k)) return 5;
+      return 0;
+    }
+    function validKey(k, seen) {
+      var t = ktype(k); if (!t) return false;
+      if (t === 5) { seen = seen || []; if (seen.indexOf(k) >= 0) return false; seen.push(k); for (var i = 0; i < k.length; i++) if (!validKey(k[i], seen)) return false; }
+      return true;
+    }
+    function bytes(k) { return k instanceof ArrayBuffer ? new Uint8Array(k) : new Uint8Array(k.buffer, k.byteOffset, k.byteLength); }
+    function cmp(a, b) {
+      var ta = ktype(a), tb = ktype(b);
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      if (ta === 1) return a === b ? 0 : a < b ? -1 : 1;
+      if (ta === 2) { var x = a.getTime(), y = b.getTime(); return x === y ? 0 : x < y ? -1 : 1; }
+      if (ta === 3) return a === b ? 0 : a < b ? -1 : 1;
+      if (ta === 4) { var p = bytes(a), q = bytes(b), n = Math.min(p.length, q.length); for (var i = 0; i < n; i++) if (p[i] !== q[i]) return p[i] < q[i] ? -1 : 1; return p.length === q.length ? 0 : p.length < q.length ? -1 : 1; }
+      for (var j = 0; j < Math.min(a.length, b.length); j++) { var c = cmp(a[j], b[j]); if (c) return c; }
+      return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+    }
+    function keyCopy(k) { if (k instanceof Date) return new Date(k.getTime()); if (Array.isArray(k)) return k.map(keyCopy); if (k instanceof ArrayBuffer) return k.slice(0); if (ArrayBuffer.isView && ArrayBuffer.isView(k)) return bytes(k).slice().buffer; return k; }
+    function needKey(k) { if (!validKey(k)) throw DOMErr('DataError', 'キーとして使えない値です'); return keyCopy(k); }
+    // キーパス（'a.b' か ['a', 'b'] か ''）
+    function evalPath(v, kp) {
+      if (Array.isArray(kp)) { var out = []; for (var i = 0; i < kp.length; i++) { var r = evalPath(v, kp[i]); if (r === undefined) return undefined; out.push(r); } return out; }
+      if (kp === '') return v;
+      var parts = kp.split('.'), cur = v;
+      for (var j = 0; j < parts.length; j++) {
+        if (cur == null) return undefined;
+        var p = parts[j];
+        if (typeof cur === 'string' && p === 'length') cur = cur.length;
+        else if (Array.isArray(cur) && p === 'length') cur = cur.length;
+        else if (typeof Blob !== 'undefined' && cur instanceof Blob && (p === 'size' || p === 'type')) cur = cur[p];
+        else if (typeof cur !== 'object' || !(p in cur)) return undefined;
+        else cur = cur[p];
+      }
+      return cur;
+    }
+    function injectKey(v, kp, key) {
+      var parts = kp.split('.'), cur = v;
+      for (var i = 0; i < parts.length - 1; i++) { if (cur[parts[i]] == null) cur[parts[i]] = {}; cur = cur[parts[i]]; }
+      cur[parts[parts.length - 1]] = key;
+    }
+    // ---- キーの範囲
+    function KeyRange(lower, upper, lo, uo) { this.lower = lower; this.upper = upper; this.lowerOpen = !!lo; this.upperOpen = !!uo; }
+    KeyRange.prototype.includes = function (k) { k = needKey(k); return inRange(this, k); };
+    KeyRange.only = function (k) { k = needKey(k); return new KeyRange(k, k, false, false); };
+    KeyRange.lowerBound = function (k, open) { return new KeyRange(needKey(k), undefined, open, true); };
+    KeyRange.upperBound = function (k, open) { return new KeyRange(undefined, needKey(k), true, open); };
+    KeyRange.bound = function (a, b, lo, uo) { a = needKey(a); b = needKey(b); var c = cmp(a, b); if (c > 0 || (c === 0 && (lo || uo))) throw DOMErr('DataError', '下限が上限より大きい範囲です'); return new KeyRange(a, b, lo, uo); };
+    function inRange(r, k) {
+      if (r.lower !== undefined) { var c = cmp(k, r.lower); if (c < 0 || (c === 0 && r.lowerOpen)) return false; }
+      if (r.upper !== undefined) { var d = cmp(k, r.upper); if (d > 0 || (d === 0 && r.upperOpen)) return false; }
+      return true;
+    }
+    function toRange(q, nullOk) {
+      if (q instanceof KeyRange) return q;
+      if (q === undefined || q === null) { if (nullOk) return null; throw DOMErr('DataError', 'キーか範囲を渡してください'); }
+      return KeyRange.only(q);
+    }
+    // ---- データ（ページの中の写し）。dbs[name] = { version, stores: { name: { keyPath, autoIncrement, current, recs: [[k, v]…]（キーの順）, indexes: { name: { keyPath, unique, multiEntry } } } } }
+    var dbs = {}, loaded = {}, waiting = {}, rid = 0, conns = [];
+    window.addEventListener('message', function (e) {
+      var d = e.data; if (!d || e.source !== parent || d.hbrowserIdb == null) return;
+      var w = waiting[d.hbrowserIdb]; if (!w) return; delete waiting[d.hbrowserIdb]; w(d);
+    });
+    var ask = function (m) { return new Promise(function (res) { var id = ++rid; waiting[id] = res; m.id = id; send({ idb: m }); setTimeout(function () { if (waiting[id]) { delete waiting[id]; res({}); } }, 8000); }); };
+    function loadDb(name) {
+      if (loaded[name]) return Promise.resolve(dbs[name] || null);
+      return ask({ op: 'load', name: name }).then(function (r) {
+        loaded[name] = true;
+        if (r.db && !dbs[name]) { var db = r.db; Object.keys(db.stores || {}).forEach(function (s) { db.stores[s].recs.sort(function (a, b) { return cmp(a[0], b[0]); }); }); dbs[name] = db; }
+        return dbs[name] || null;
+      });
+    }
+    var full = function (name) { send({ idb: { op: 'put', name: name, db: dbs[name] || null } }); };
+    var ops = function (name, list) { if (list.length) send({ idb: { op: 'ops', name: name, ops: list } }); };
+    function find(recs, k) { var lo = 0, hi = recs.length - 1; while (lo <= hi) { var m = (lo + hi) >> 1, c = cmp(recs[m][0], k); if (!c) return m; if (c < 0) lo = m + 1; else hi = m - 1; } return -(lo + 1); }
+    // ---- リクエスト
+    function Request(source, tx) { this.result = undefined; this.error = null; this.readyState = 'pending'; this.source = source || null; this.transaction = tx || null; this.onsuccess = null; this.onerror = null; }
+    Request.prototype = Object.create(Target.prototype);
+    Request.prototype._parent = function () { return this.transaction; };
+    function OpenRequest() { Request.call(this, null, null); this.onupgradeneeded = null; this.onblocked = null; }
+    OpenRequest.prototype = Object.create(Request.prototype);
+    // ---- データベース
+    function Database(name, db) { this.name = name; this._db = db; this._closed = false; this.onabort = this.onclose = this.onerror = this.onversionchange = null; this._tx = null; conns.push(this); }
+    Database.prototype = Object.create(Target.prototype);
+    Object.defineProperty(Database.prototype, 'version', { get: function () { return this._db.version; } });
+    Object.defineProperty(Database.prototype, 'objectStoreNames', { get: function () { return strList(Object.keys(this._db.stores)); } });
+    Database.prototype.close = function () { this._closed = true; var i = conns.indexOf(this); if (i >= 0) conns.splice(i, 1); };
+    Database.prototype.createObjectStore = function (name, o) {
+      var tx = this._tx; if (!tx || tx.mode !== 'versionchange' || !tx._active) throw DOMErr('InvalidStateError', 'バージョンの更新のときだけ作れます');
+      name = String(name); if (this._db.stores[name]) throw DOMErr('ConstraintError', name + ' はもうあります');
+      o = o || {}; var kp = o.keyPath === undefined ? null : o.keyPath;
+      if (o.autoIncrement && (kp === '' || Array.isArray(kp))) throw DOMErr('InvalidAccessError', 'autoIncrement とこの keyPath は一緒に使えません');
+      this._db.stores[name] = { keyPath: kp, autoIncrement: !!o.autoIncrement, current: 1, recs: [], indexes: {} };
+      tx._names.push(name);
+      return new Store(tx, name);
+    };
+    Database.prototype.deleteObjectStore = function (name) {
+      var tx = this._tx; if (!tx || tx.mode !== 'versionchange' || !tx._active) throw DOMErr('InvalidStateError', 'バージョンの更新のときだけ消せます');
+      if (!this._db.stores[name]) throw DOMErr('NotFoundError', name + ' がありません');
+      delete this._db.stores[name];
+    };
+    Database.prototype.transaction = function (names, mode, opt) {
+      if (this._closed) throw DOMErr('InvalidStateError', 'データベースは閉じています');
+      if (this._tx && this._tx.mode === 'versionchange' && !this._tx._done) throw DOMErr('InvalidStateError', 'バージョンの更新中です');
+      names = typeof names === 'string' ? [names] : Array.prototype.slice.call(names || []);
+      if (!names.length) throw DOMErr('InvalidAccessError', 'オブジェクトストアを指定してください');
+      var self = this; names.forEach(function (n) { if (!self._db.stores[n]) throw DOMErr('NotFoundError', n + ' がありません'); });
+      mode = mode || 'readonly'; if (mode !== 'readonly' && mode !== 'readwrite') throw new TypeError('mode は readonly か readwrite です');
+      return new Transaction(this, names, mode);
+    };
+    Database.prototype._parent = function () { return null; };
+    // ---- トランザクション（同じページの中では 1 つずつ順に動かす）
+    var queue = [], running = null;
+    function Transaction(db, names, mode) {
+      this.db = db; this.mode = mode; this._names = names.slice(); this.error = null; this.oncomplete = this.onerror = this.onabort = null;
+      this.durability = 'default';
+      this._reqs = []; this._active = true; this._done = false; this._started = false; this._backup = {}; this._ops = [];
+      var self = this;
+      later(function () { if (!self._started) self._active = false; });
+      queue.push(this); pump();
+    }
+    Transaction.prototype = Object.create(Target.prototype);
+    Transaction.prototype._parent = function () { return this.db; };
+    Object.defineProperty(Transaction.prototype, 'objectStoreNames', { get: function () { return strList(this._names); } });
+    function pump() {
+      if (running && !running._done) return;
+      running = null;
+      var t = queue.shift(); while (t && t._done) t = queue.shift(); // 始まる前に中止されたもの
+      if (!t) return;
+      running = t; t._started = true;
+      later(function () { t._run(); });
+    }
+    Transaction.prototype.objectStore = function (name) {
+      if (this._done) throw DOMErr('InvalidStateError', 'トランザクションは終わっています');
+      if (this._names.indexOf(name) < 0 || !this.db._db.stores[name]) throw DOMErr('NotFoundError', name + ' はこのトランザクションにありません');
+      return new Store(this, name);
+    };
+    Transaction.prototype._add = function (req, fn) {
+      if (this._done || !this._active) throw DOMErr('TransactionInactiveError', 'トランザクションはもう使えません');
+      this._reqs.push({ req: req, fn: fn });
+      if (this._started && !this._busy) { var self = this; later(function () { self._run(); }); }
+      return req;
+    };
+    // 書き換える前に、そのストアのもとの中身をとっておく（abort で戻すため）
+    Transaction.prototype._touch = function (sname) {
+      if (this.mode === 'readonly') throw DOMErr('ReadOnlyError', '読み取り専用のトランザクションです');
+      if (this.mode === 'versionchange') return;
+      if (!this._backup[sname]) { var s = this.db._db.stores[sname]; this._backup[sname] = { recs: s.recs.slice(), current: s.current }; }
+    };
+    Transaction.prototype._run = function () {
+      if (this._done || this._busy) return;
+      this._busy = true;
+      var self = this;
+      while (this._reqs.length && !this._done) {
+        var r = this._reqs.shift(), req = r.req, res, err = null;
+        try { res = r.fn(); } catch (e) { err = e; }
+        req.readyState = 'done';
+        this._active = true;
+        if (err) {
+          req.error = err; req.result = undefined;
+          var ev = mkEvent('error', { bubbles: true, cancelable: true });
+          var ok = req.dispatchEvent(ev);
+          if (ok || ev._threw) { this._active = false; this._busy = false; this._abort(err); return; }
+        } else {
+          req.result = res;
+          var ev2 = mkEvent('success');
+          req.dispatchEvent(ev2);
+          if (ev2._threw) { this._active = false; this._busy = false; this._abort(DOMErr('AbortError', 'イベントの処理で例外が起きました')); return; }
+        }
+      }
+      this._busy = false;
+      // コールバックの中の Promise（マイクロタスク）が新しいリクエストを足せるように、少し待ってから閉じる
+      later(function () {
+        if (self._done) return;
+        if (self._reqs.length) { self._run(); return; }
+        self._active = false;
+        self._commit();
+      });
+    };
+    Transaction.prototype._commit = function () {
+      if (this._done) return;
+      this._done = true; this._active = false;
+      var name = this.db.name;
+      if (this.mode === 'versionchange') full(name);
+      else if (this.mode === 'readwrite') ops(name, this._ops);
+      if (this.db._tx === this) this.db._tx = null;
+      var ev = mkEvent('complete');
+      this.dispatchEvent(ev);
+      if (this._onfinish) this._onfinish(null);
+      pump();
+    };
+    Transaction.prototype._abort = function (err) {
+      if (this._done) return;
+      this._done = true; this._active = false;
+      this.error = err || null;
+      var self = this, db = this.db._db;
+      if (this.mode === 'versionchange') { if (this._schema) { dbs[this.db.name] = this._schema.db; this.db._db = this._schema.db; } }
+      else Object.keys(this._backup).forEach(function (s) { if (db.stores[s]) { db.stores[s].recs = self._backup[s].recs; db.stores[s].current = self._backup[s].current; } });
+      this._reqs.forEach(function (r) { r.req.readyState = 'done'; r.req.error = DOMErr('AbortError', 'トランザクションが中止されました'); r.req.dispatchEvent(mkEvent('error', { bubbles: true, cancelable: true })); });
+      this._reqs = [];
+      if (this.db._tx === this) this.db._tx = null;
+      this.dispatchEvent(mkEvent('abort', { bubbles: true }));
+      if (this._onfinish) this._onfinish(err || DOMErr('AbortError', 'トランザクションが中止されました'));
+      pump();
+    };
+    Transaction.prototype.abort = function () { if (this._done) throw DOMErr('InvalidStateError', 'トランザクションは終わっています'); this._abort(null); };
+    Transaction.prototype.commit = function () { if (this._done) throw DOMErr('InvalidStateError', 'トランザクションは終わっています'); this._active = false; var self = this; later(function () { if (!self._reqs.length) self._commit(); }); };
+    // ---- オブジェクトストア
+    function Store(tx, name) { this.transaction = tx; this._name = name; }
+    Store.prototype._s = function () { var s = this.transaction.db._db.stores[this._name]; if (!s) throw DOMErr('InvalidStateError', 'オブジェクトストアは消されています'); return s; };
+    Object.defineProperty(Store.prototype, 'name', { get: function () { return this._name; } });
+    Object.defineProperty(Store.prototype, 'keyPath', { get: function () { return this._s().keyPath; } });
+    Object.defineProperty(Store.prototype, 'autoIncrement', { get: function () { return this._s().autoIncrement; } });
+    Object.defineProperty(Store.prototype, 'indexNames', { get: function () { return strList(Object.keys(this._s().indexes)); } });
+    Store.prototype._req = function (fn) { return this.transaction._add(new Request(this, this.transaction), fn); };
+    Store.prototype._write = function (value, key, noOverwrite) {
+      var tx = this.transaction, s = this._s(), self = this;
+      if (tx.mode === 'readonly') throw DOMErr('ReadOnlyError', '読み取り専用のトランザクションです');
+      if (s.keyPath !== null && key !== undefined) throw DOMErr('DataError', 'keyPath のあるストアにはキーを渡せません');
+      var v = clone(value), k;
+      if (s.keyPath !== null) {
+        k = evalPath(v, s.keyPath);
+        if (k === undefined) { if (!s.autoIncrement) throw DOMErr('DataError', 'キー（' + s.keyPath + '）がありません'); }
+        else if (!validKey(k)) throw DOMErr('DataError', 'キーとして使えない値です');
+      } else if (key !== undefined) k = needKey(key);
+      else if (!s.autoIncrement) throw DOMErr('DataError', 'キーを渡してください');
+      return this._req(function () {
+        tx._touch(self._name);
+        var kk = k;
+        if (kk === undefined) { kk = s.current; if (kk > 9007199254740991) throw DOMErr('ConstraintError', 'キーの数が上限を超えました'); s.current++; if (s.keyPath !== null) injectKey(v, s.keyPath, kk); }
+        else if (s.autoIncrement && typeof kk === 'number' && kk >= s.current) s.current = Math.floor(kk) + 1;
+        var i = find(s.recs, kk);
+        if (i >= 0 && noOverwrite) throw DOMErr('ConstraintError', 'そのキーはもうあります');
+        // ユニークなインデックス
+        Object.keys(s.indexes).forEach(function (iname) {
+          var ix = s.indexes[iname]; if (!ix.unique) return;
+          var mine = idxKeys(v, ix);
+          s.recs.forEach(function (r) { if (!cmp(r[0], kk)) return; var other = idxKeys(r[1], ix); mine.forEach(function (a) { other.forEach(function (b) { if (!cmp(a, b)) throw DOMErr('ConstraintError', 'インデックス ' + iname + ' に同じ値があります'); }); }); });
+        });
+        if (i >= 0) s.recs[i] = [kk, v]; else s.recs.splice(-(i + 1), 0, [kk, v]);
+        tx._ops.push({ s: self._name, put: [kk, v], cur: s.current });
+        return keyCopy(kk);
+      });
+    };
+    Store.prototype.put = function (v, k) { return this._write(v, k, false); };
+    Store.prototype.add = function (v, k) { return this._write(v, k, true); };
+    function sel(recs, range, dir) { var out = []; for (var i = 0; i < recs.length; i++) if (!range || inRange(range, recs[i][0])) out.push(recs[i]); if (dir && dir.indexOf('prev') === 0) out.reverse(); return out; }
+    Store.prototype.get = function (q) { var s = this._s(), r = toRange(q); return this._req(function () { var l = sel(s.recs, r); return l.length ? clone(l[0][1]) : undefined; }); };
+    Store.prototype.getKey = function (q) { var s = this._s(), r = toRange(q); return this._req(function () { var l = sel(s.recs, r); return l.length ? keyCopy(l[0][0]) : undefined; }); };
+    var cnt = function (c) { return c === undefined || c === 0 ? Infinity : c; };
+    Store.prototype.getAll = function (q, c) { var s = this._s(), r = toRange(q, true); return this._req(function () { return sel(s.recs, r).slice(0, cnt(c)).map(function (x) { return clone(x[1]); }); }); };
+    Store.prototype.getAllKeys = function (q, c) { var s = this._s(), r = toRange(q, true); return this._req(function () { return sel(s.recs, r).slice(0, cnt(c)).map(function (x) { return keyCopy(x[0]); }); }); };
+    Store.prototype.count = function (q) { var s = this._s(), r = toRange(q, true); return this._req(function () { return sel(s.recs, r).length; }); };
+    Store.prototype.delete = function (q) {
+      var tx = this.transaction, s = this._s(), r = toRange(q), self = this;
+      if (tx.mode === 'readonly') throw DOMErr('ReadOnlyError', '読み取り専用のトランザクションです');
+      return this._req(function () { tx._touch(self._name); var keys = []; s.recs = s.recs.filter(function (x) { if (inRange(r, x[0])) { keys.push(x[0]); return false; } return true; }); if (keys.length) tx._ops.push({ s: self._name, del: keys }); return undefined; });
+    };
+    Store.prototype.clear = function () {
+      var tx = this.transaction, s = this._s(), self = this;
+      if (tx.mode === 'readonly') throw DOMErr('ReadOnlyError', '読み取り専用のトランザクションです');
+      return this._req(function () { tx._touch(self._name); s.recs = []; tx._ops.push({ s: self._name, clear: true }); return undefined; });
+    };
+    Store.prototype.openCursor = function (q, dir) { return openCursor(this, null, toRange(q, true), dir, true); };
+    Store.prototype.openKeyCursor = function (q, dir) { return openCursor(this, null, toRange(q, true), dir, false); };
+    Store.prototype.createIndex = function (name, kp, o) {
+      var tx = this.transaction; if (tx.mode !== 'versionchange' || !tx._active) throw DOMErr('InvalidStateError', 'バージョンの更新のときだけ作れます');
+      var s = this._s(); if (s.indexes[name]) throw DOMErr('ConstraintError', name + ' はもうあります');
+      o = o || {}; if (Array.isArray(kp) && o.multiEntry) throw DOMErr('InvalidAccessError', '配列の keyPath と multiEntry は一緒に使えません');
+      var ix = { keyPath: kp, unique: !!o.unique, multiEntry: !!o.multiEntry };
+      if (ix.unique) { var seen = []; s.recs.forEach(function (r) { idxKeys(r[1], ix).forEach(function (k) { seen.forEach(function (x) { if (!cmp(x, k)) { var e = DOMErr('ConstraintError', 'インデックス ' + name + ' に同じ値があります'); later(function () { tx._abort(e); }); } }); seen.push(k); }); }); }
+      s.indexes[name] = ix;
+      return new Index(this, name);
+    };
+    Store.prototype.deleteIndex = function (name) { var tx = this.transaction; if (tx.mode !== 'versionchange' || !tx._active) throw DOMErr('InvalidStateError', 'バージョンの更新のときだけ消せます'); var s = this._s(); if (!s.indexes[name]) throw DOMErr('NotFoundError', name + ' がありません'); delete s.indexes[name]; };
+    Store.prototype.index = function (name) { if (!this._s().indexes[name]) throw DOMErr('NotFoundError', name + ' がありません'); return new Index(this, name); };
+    // ---- インデックス
+    function idxKeys(v, ix) {
+      var k = evalPath(v, ix.keyPath);
+      if (k === undefined) return [];
+      if (ix.multiEntry && Array.isArray(k)) { var out = []; k.forEach(function (x) { if (validKey(x) && !out.some(function (y) { return !cmp(x, y); })) out.push(x); }); return out; }
+      return validKey(k) ? [k] : [];
+    }
+    function Index(store, name) { this.objectStore = store; this._name = name; }
+    Index.prototype._ix = function () { var ix = this.objectStore._s().indexes[this._name]; if (!ix) throw DOMErr('InvalidStateError', 'インデックスは消されています'); return ix; };
+    Object.defineProperty(Index.prototype, 'name', { get: function () { return this._name; } });
+    Object.defineProperty(Index.prototype, 'keyPath', { get: function () { return this._ix().keyPath; } });
+    Object.defineProperty(Index.prototype, 'unique', { get: function () { return this._ix().unique; } });
+    Object.defineProperty(Index.prototype, 'multiEntry', { get: function () { return this._ix().multiEntry; } });
+    // インデックスのキーの順に並べた [インデックスのキー, 主キー, 値]
+    Index.prototype._rows = function (range) {
+      var ix = this._ix(), out = [];
+      this.objectStore._s().recs.forEach(function (r) { idxKeys(r[1], ix).forEach(function (k) { if (!range || inRange(range, k)) out.push([k, r[0], r[1]]); }); });
+      out.sort(function (a, b) { return cmp(a[0], b[0]) || cmp(a[1], b[1]); });
+      return out;
+    };
+    Index.prototype._req = function (fn) { var st = this.objectStore; return st.transaction._add(new Request(this, st.transaction), fn); };
+    Index.prototype.get = function (q) { var self = this, r = toRange(q); return this._req(function () { var l = self._rows(r); return l.length ? clone(l[0][2]) : undefined; }); };
+    Index.prototype.getKey = function (q) { var self = this, r = toRange(q); return this._req(function () { var l = self._rows(r); return l.length ? keyCopy(l[0][1]) : undefined; }); };
+    Index.prototype.getAll = function (q, c) { var self = this, r = toRange(q, true); return this._req(function () { return self._rows(r).slice(0, cnt(c)).map(function (x) { return clone(x[2]); }); }); };
+    Index.prototype.getAllKeys = function (q, c) { var self = this, r = toRange(q, true); return this._req(function () { return self._rows(r).slice(0, cnt(c)).map(function (x) { return keyCopy(x[1]); }); }); };
+    Index.prototype.count = function (q) { var self = this, r = toRange(q, true); return this._req(function () { return self._rows(r).length; }); };
+    Index.prototype.openCursor = function (q, dir) { return openCursor(this.objectStore, this, toRange(q, true), dir, true); };
+    Index.prototype.openKeyCursor = function (q, dir) { return openCursor(this.objectStore, this, toRange(q, true), dir, false); };
+    // ---- カーソル
+    function Cursor(store, index, dir, withValue, req) { this._store = store; this._index = index; this.direction = dir; this._wv = withValue; this.request = req; this.source = index || store; this.key = undefined; this.primaryKey = undefined; this._got = false; }
+    function CursorWithValue() { Cursor.apply(this, arguments); this.value = undefined; }
+    CursorWithValue.prototype = Object.create(Cursor.prototype);
+    function openCursor(store, index, range, dir, withValue) {
+      dir = dir || 'next';
+      if (['next', 'nextunique', 'prev', 'prevunique'].indexOf(dir) < 0) throw new TypeError('direction が正しくありません');
+      var tx = store.transaction, req = new Request(index || store, tx);
+      var cur = new (withValue ? CursorWithValue : Cursor)(store, index, dir, withValue, req);
+      var rows = function () {
+        var l = index ? index._rows(range) : sel(store._s().recs, range).map(function (r) { return [r[0], r[0], r[1]]; });
+        if (dir.indexOf('prev') === 0) l.reverse();
+        if (/unique/.test(dir)) { var out = []; l.forEach(function (x) { if (!out.length || cmp(out[out.length - 1][0], x[0])) out.push(x); else if (dir === 'prevunique') out[out.length - 1] = x; }); l = out; }
+        return l;
+      };
+      cur._step = function (pred) {
+        var l = rows(), last = cur._pos;
+        for (var i = 0; i < l.length; i++) {
+          if (last) { var c = cmp(l[i][0], last[0]) * (dir.indexOf('prev') === 0 ? -1 : 1); if (c < 0 || (c === 0 && cmp(l[i][1], last[1]) * (dir.indexOf('prev') === 0 ? -1 : 1) <= 0)) continue; if (c === 0 && /unique/.test(dir)) continue; }
+          if (pred && !pred(l[i])) continue;
+          cur._pos = l[i]; cur.key = keyCopy(l[i][0]); cur.primaryKey = keyCopy(l[i][1]); if (withValue) cur.value = clone(l[i][2]); cur._got = false;
+          return cur;
+        }
+        cur._pos = null; cur.key = cur.primaryKey = undefined; if (withValue) cur.value = undefined;
+        return null;
+      };
+      cur._pos = null;
+      return tx._add(req, function () { return cur._step(null); });
+    }
+    Cursor.prototype._again = function (pred) {
+      var tx = this._store.transaction, self = this;
+      if (this._got || !this._pos) throw DOMErr('InvalidStateError', 'カーソルはもう動かせません');
+      this._got = true;
+      this.request.readyState = 'pending';
+      tx._add(this.request, function () { return self._step(pred); });
+    };
+    Cursor.prototype.continue = function (key) { if (key !== undefined) { key = needKey(key); var prev = this.direction.indexOf('prev') === 0; this._again(function (r) { var c = cmp(r[0], key); return prev ? c <= 0 : c >= 0; }); } else this._again(null); };
+    Cursor.prototype.continuePrimaryKey = function (key, pk) { key = needKey(key); pk = needKey(pk); var prev = this.direction.indexOf('prev') === 0; this._again(function (r) { var c = cmp(r[0], key); if (c === 0) c = cmp(r[1], pk); return prev ? c <= 0 : c >= 0; }); };
+    Cursor.prototype.advance = function (n) { if (!(n > 0)) throw new TypeError('advance には 1 以上を渡してください'); var k = 0; this._again(function () { return ++k >= n; }); };
+    Cursor.prototype.update = function (v) {
+      if (!this._wv) throw DOMErr('InvalidStateError', 'キーだけのカーソルでは書き換えられません');
+      var st = this._store, s = st._s();
+      if (s.keyPath !== null) { var k = evalPath(clone(v), s.keyPath); if (k === undefined || cmp(k, this._pos[1])) throw DOMErr('DataError', '主キーは変えられません'); return st.put(v); }
+      return st.put(v, this._pos[1]);
+    };
+    Cursor.prototype.delete = function () { if (!this._wv) throw DOMErr('InvalidStateError', 'キーだけのカーソルでは消せません'); return this._store.delete(this._pos[1]); };
+    // ---- IDBFactory
+    var schemaCopy = function (db) { var out = { version: db.version, stores: {} }; Object.keys(db.stores).forEach(function (n) { var s = db.stores[n], ix = {}; Object.keys(s.indexes).forEach(function (k) { ix[k] = Object.assign({}, s.indexes[k]); }); out.stores[n] = { keyPath: s.keyPath, autoIncrement: s.autoIncrement, current: s.current, recs: s.recs.slice(), indexes: ix }; }); return out; };
+    var factory = {
+      open: function (name, version) {
+        if (arguments.length < 1) throw new TypeError('名前を渡してください');
+        name = String(name);
+        if (version !== undefined) { version = Math.floor(Number(version)); if (!(version >= 1)) throw new TypeError('version は 1 以上です'); }
+        var req = new OpenRequest();
+        loadDb(name).then(function (db) {
+          var old = db ? db.version : 0, nv = version === undefined ? (old || 1) : version;
+          if (nv < old) { req.readyState = 'done'; req.error = DOMErr('VersionError', 'いまの版（' + old + '）より小さい版です'); req.dispatchEvent(mkEvent('error', { bubbles: true, cancelable: true })); return; }
+          if (!db) db = dbs[name] = { version: 0, stores: {} };
+          var conn = new Database(name, db);
+          if (nv === old) { req.readyState = 'done'; req.result = conn; req.dispatchEvent(mkEvent('success')); return; }
+          // ほかの接続に知らせる
+          conns.forEach(function (c) { if (c !== conn && c.name === name && !c._closed) c.dispatchEvent(mkEvent('versionchange', { oldVersion: old, newVersion: nv })); });
+          var tx = new Transaction(conn, Object.keys(db.stores), 'versionchange');
+          tx._schema = { db: schemaCopy(db) };
+          conn._tx = tx;
+          req.transaction = tx; req.result = conn;
+          tx._onfinish = function (err) {
+            req.transaction = null;
+            if (err) { db.version = old; conn.close(); req.result = undefined; req.error = DOMErr('AbortError', 'バージョンの更新が中止されました'); req.dispatchEvent(mkEvent('error', { bubbles: true, cancelable: true })); }
+            else req.dispatchEvent(mkEvent('success'));
+          };
+          tx._run = (function (run) { return function () {
+            if (!this._upgraded) { this._upgraded = true; db.version = nv; this._active = true; req.readyState = 'done'; var ev = mkEvent('upgradeneeded', { oldVersion: old, newVersion: nv }); req.dispatchEvent(ev); if (ev._threw) { this._abort(DOMErr('AbortError', 'onupgradeneeded で例外が起きました')); return; } }
+            return run.call(this);
+          }; })(tx._run);
+        });
+        return req;
+      },
+      deleteDatabase: function (name) {
+        name = String(name);
+        var req = new OpenRequest();
+        loadDb(name).then(function (db) {
+          var old = db ? db.version : 0;
+          conns.forEach(function (c) { if (c.name === name && !c._closed) c.dispatchEvent(mkEvent('versionchange', { oldVersion: old, newVersion: null })); });
+          delete dbs[name];
+          send({ idb: { op: 'delete', name: name } });
+          req.readyState = 'done'; req.result = undefined;
+          req.dispatchEvent(mkEvent('success', { oldVersion: old, newVersion: null }));
+        });
+        return req;
+      },
+      databases: function () { return ask({ op: 'list' }).then(function (r) { var m = {}; (r.list || []).forEach(function (x) { m[x.name] = x.version; }); Object.keys(dbs).forEach(function (n) { if (dbs[n].version) m[n] = dbs[n].version; }); return Object.keys(m).map(function (n) { return { name: n, version: m[n] }; }); }); },
+      cmp: function (a, b) { return cmp(needKey(a), needKey(b)); }
+    };
+    try {
+      Object.defineProperty(window, 'indexedDB', { configurable: true, enumerable: true, get: function () { return factory; } });
+      window.IDBKeyRange = KeyRange; window.IDBRequest = Request; window.IDBOpenDBRequest = OpenRequest; window.IDBDatabase = Database; window.IDBTransaction = Transaction;
+      window.IDBObjectStore = Store; window.IDBIndex = Index; window.IDBCursor = Cursor; window.IDBCursorWithValue = CursorWithValue; window.IDBFactory = function () { throw new TypeError('Illegal constructor'); };
+      window.IDBFactory.prototype = factory;
+    } catch (e) { /* 差し替えられない */ }
+  }
+
+  // ---- IndexedDB の保存（9.5）: ページから受け取った値（構造化複製できるもの）を JSON に書ける形にする
+  //   { $: 'u' } undefined、{ $: 'n' } NaN など、{ $: 'd' } Date、{ $: 'ab' / 'ta' } バイナリ、{ $: 'blob' } Blob と File、{ $: 'map' / 'set' / 'big' / 're' / 'err' / 'box' }、
+  //   '$' を持つふつうのオブジェクトは { $: 'o', v }。Blob の中身は読むのを待つので、全体は async
+  const IDB_CACHE = {}; // ファイルのパス → { dbs, path }（同じサイトを開いているほかのウインドウと共有する）
+  const idbB64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+  const idbUnB64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+  const idbU8 = v => v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  const idbEncode = async root => {
+    const blobs = [], seen = new Set();
+    const enc = v => {
+      if (v === undefined) return { $: 'u' };
+      if (typeof v === 'number') return Number.isFinite(v) ? (Object.is(v, -0) ? { $: 'n', v: '-0' } : v) : { $: 'n', v: String(v) };
+      if (typeof v === 'bigint') return { $: 'big', v: String(v) };
+      if (v === null || typeof v !== 'object') return v;
+      if (seen.has(v)) return null; // 循環は保存しない
+      seen.add(v);
+      try {
+        if (v instanceof Date) return { $: 'd', v: v.getTime() };
+        if (v instanceof ArrayBuffer) return { $: 'ab', v: idbB64(idbU8(v)) };
+        if (ArrayBuffer.isView(v)) return { $: 'ta', t: v.constructor.name, v: idbB64(idbU8(v)) };
+        if (typeof Blob !== 'undefined' && v instanceof Blob) { const o = { $: 'blob', type: v.type, v: '' }; if (typeof File !== 'undefined' && v instanceof File) { o.name = v.name; o.lm = v.lastModified; } blobs.push([o, v]); return o; }
+        if (v instanceof Map) return { $: 'map', v: Array.from(v, ([a, b]) => [enc(a), enc(b)]) };
+        if (v instanceof Set) return { $: 'set', v: Array.from(v, enc) };
+        if (v instanceof RegExp) return { $: 're', s: v.source, f: v.flags };
+        if (v instanceof Error) return { $: 'err', n: v.name, m: v.message };
+        if (v instanceof Boolean || v instanceof Number || v instanceof String) return { $: 'box', v: enc(v.valueOf()) };
+        if (Array.isArray(v)) return v.map(enc);
+        const o = {}; Object.keys(v).forEach(k => { o[k] = enc(v[k]); });
+        return Object.prototype.hasOwnProperty.call(o, '$') ? { $: 'o', v: o } : o;
+      } finally { seen.delete(v); }
+    };
+    const out = enc(root);
+    for (const [o, b] of blobs) { try { o.v = idbB64(new Uint8Array(await b.arrayBuffer())); } catch (e) { o.v = ''; } }
+    return out;
+  };
+  const idbDecode = v => {
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(idbDecode);
+    if (typeof v.$ === 'string') {
+      switch (v.$) {
+        case 'u': return undefined;
+        case 'n': return v.v === '-0' ? -0 : Number(v.v);
+        case 'big': try { return BigInt(v.v); } catch (e) { return 0; }
+        case 'd': return new Date(v.v);
+        case 'ab': return idbUnB64(v.v).buffer;
+        case 'ta': { const u = idbUnB64(v.v), C = v.t === 'DataView' ? DataView : globalThis[v.t]; if (typeof C !== 'function') return u; try { return v.t === 'DataView' ? new DataView(u.buffer) : new C(u.buffer); } catch (e) { return u; } }
+        case 'blob': { const u = idbUnB64(v.v || ''); return v.name != null && typeof File !== 'undefined' ? new File([u], v.name, { type: v.type, lastModified: v.lm }) : new Blob([u], { type: v.type }); }
+        case 'map': return new Map(v.v.map(([a, b]) => [idbDecode(a), idbDecode(b)]));
+        case 'set': return new Set(v.v.map(idbDecode));
+        case 're': try { return new RegExp(v.s, v.f); } catch (e) { return null; }
+        case 'err': { const e = new Error(v.m); try { e.name = v.n; } catch (x) { /* そのまま */ } return e; }
+        case 'box': { const p = idbDecode(v.v); return Object(p); }
+        case 'o': { const o = {}; Object.keys(v.v).forEach(k => { o[k] = idbDecode(v.v[k]); }); return o; }
+      }
+    }
+    const o = {}; Object.keys(v).forEach(k => { o[k] = idbDecode(v[k]); });
+    return o;
+  };
+  // キーを文字列にする（同じキーかどうかを見るため）
+  const idbKeyStr = k => JSON.stringify((function t(k) {
+    if (typeof k === 'number') return ['n', k];
+    if (typeof k === 'string') return ['s', k];
+    if (k instanceof Date) return ['d', k.getTime()];
+    if (Array.isArray(k)) return ['a'].concat(k.map(t));
+    if (k instanceof ArrayBuffer || ArrayBuffer.isView(k)) return ['b', idbB64(idbU8(k))];
+    return ['?', String(k)];
+  })(k));
+  // ページの形（recs は [キー, 値] の配列）とこちらの形（recs は Map）
+  const idbFromPage = db => {
+    const out = { version: Number(db && db.version) || 0, stores: {} };
+    Object.keys((db && db.stores) || {}).forEach(n => {
+      const s = db.stores[n], m = new Map();
+      (Array.isArray(s.recs) ? s.recs : []).forEach(r => { if (Array.isArray(r)) m.set(idbKeyStr(r[0]), [r[0], r[1]]); });
+      out.stores[n] = { keyPath: s.keyPath === undefined ? null : s.keyPath, autoIncrement: !!s.autoIncrement, current: Number(s.current) || 1, indexes: s.indexes && typeof s.indexes === 'object' ? s.indexes : {}, recs: m };
+    });
+    return out;
+  };
+  const idbToPage = db => {
+    const out = { version: db.version, stores: {} };
+    Object.keys(db.stores).forEach(n => { const s = db.stores[n]; out.stores[n] = { keyPath: s.keyPath, autoIncrement: s.autoIncrement, current: s.current, indexes: s.indexes, recs: Array.from(s.recs.values()) }; });
+    return out;
+  };
   // 開発者ツール（9.3）: ページの中で動く小さなスクリプト。console と例外を親（hBrowser）に送り、親の頼みで式を評価し、DOM の木を返す
   //   オブジェクトは id で覚えておき、開いたときに中身を返す（DevTools と同じく、あとから開ける）
   function wvDev() {
@@ -2662,6 +3197,69 @@
         reply({ error: 'できない操作です', name: 'NotSupportedError' });
       } catch (e) { reply({ error: e.message || String(e), name: e.name || 'Error' }); }
     };
+    // ---- IndexedDB（9.5）。ページの中の IndexedDB（wvIdb）の中身を、サイトごとに覚えて保存する
+    //   o.siteData があるときは、その隣の hbrowser-idb/<オリジンを encodeURIComponent したもの>.json に。なければこのウインドウを閉じるまで
+    const idbMem = {};
+    let idbBase = '';
+    const idbOrigin = () => { const u = wv.vurl || wv.url || idbBase || ''; const og = originOf(u); return og && og !== 'null' ? og : /^hfs:/i.test(u) ? 'hfs:' : 'about:'; };
+    const idbDir = () => sdPath ? OS.path.dir(sdPath) + '/hbrowser-idb' : null;
+    const idbFile = og => idbDir() && og !== 'about:' ? idbDir() + '/' + encodeURIComponent(og) + '.json' : null;
+    const idbGet = og => {
+      const p = idbFile(og), box = p ? IDB_CACHE : idbMem, key = p || og;
+      if (!box[key]) {
+        const ent = box[key] = { og, path: p, dbs: {}, t: 0 };
+        if (p) {
+          try {
+            const raw = JSON.parse(fsx().read(p));
+            Object.keys(raw.dbs || {}).forEach(n => { const d = raw.dbs[n]; Object.keys(d.stores || {}).forEach(s => { d.stores[s].recs = (d.stores[s].recs || []).map(r => [idbDecode(r[0]), idbDecode(r[1])]); }); ent.dbs[n] = idbFromPage(d); });
+          } catch (e) { /* まだない */ }
+        }
+      }
+      return box[key];
+    };
+    const idbFlush = async ent => {
+      clearTimeout(ent.t); ent.t = 0;
+      if (!ent.path) return;
+      try {
+        const f = fsx(), names = Object.keys(ent.dbs);
+        if (!names.length) { if (f.exists(ent.path)) f.rm(ent.path); return; }
+        const out = { v: 1, origin: ent.og, dbs: {} };
+        for (const n of names) { const d = idbToPage(ent.dbs[n]); for (const s of Object.keys(d.stores)) d.stores[s].recs = await idbEncode(d.stores[s].recs); out.dbs[n] = d; }
+        f.mkdir(OS.path.dir(ent.path), { parents: true });
+        f.write(ent.path, JSON.stringify(out));
+        try { f.chmod(ent.path, 0o600); } catch (e) { /* 権限を変えられなくても続ける */ }
+      } catch (e) { OS.klog && OS.klog('hBrowser: IndexedDB を保存できません: ' + e.message, 4); }
+    };
+    const idbSave = ent => { if (!ent.path) return; clearTimeout(ent.t); ent.t = setTimeout(() => idbFlush(ent), 400); };
+    const idbMsg = (m, src) => {
+      const reply = r => { try { src.postMessage(Object.assign({ hbrowserIdb: m.id }, r), '*'); } catch (e) { /* ページが閉じた */ } };
+      const ent = idbGet(idbOrigin()), name = typeof m.name === 'string' ? m.name : null;
+      if (m.op === 'list') return reply({ list: Object.keys(ent.dbs).map(n => ({ name: n, version: ent.dbs[n].version })) });
+      if (name === null) return reply({});
+      if (m.op === 'load') { const d = ent.dbs[name]; return reply({ db: d ? idbToPage(d) : null }); }
+      if (m.op === 'put') { if (m.db && typeof m.db === 'object') ent.dbs[name] = idbFromPage(m.db); else delete ent.dbs[name]; }
+      else if (m.op === 'delete') delete ent.dbs[name];
+      else if (m.op === 'ops' && Array.isArray(m.ops)) {
+        const d = ent.dbs[name]; if (!d) return;
+        m.ops.forEach(x => {
+          const s = x && d.stores[x.s]; if (!s) return;
+          if (x.clear) s.recs.clear();
+          if (Array.isArray(x.del)) x.del.forEach(k => s.recs.delete(idbKeyStr(k)));
+          if (Array.isArray(x.put)) s.recs.set(idbKeyStr(x.put[0]), [x.put[0], x.put[1]]);
+          if (x.cur) s.current = Number(x.cur) || s.current;
+        });
+      } else return;
+      idbSave(ent);
+    };
+    // 保存してあるサイトごとのデータベースの数
+    const idbCounts = () => {
+      const out = {}, d = idbDir(), add = ent => { const c = Object.keys(ent.dbs).length; if (c) out[ent.og] = c; else delete out[ent.og]; };
+      if (!d) { Object.values(idbMem).forEach(add); return out; }
+      try { fsx().list(d).forEach(n => { if (n.endsWith('.json')) { try { add(idbGet(decodeURIComponent(n.slice(0, -5)))); } catch (e) { /* 読めない */ } } }); } catch (e) { /* まだない */ }
+      Object.values(IDB_CACHE).forEach(ent => { if (ent.path && ent.path.indexOf(d + '/') === 0) add(ent); });
+      return out;
+    };
+    const idbPreview = v => { try { if (typeof v === 'string') return JSON.stringify(v); if (v instanceof Blob) return 'Blob（' + v.size + ' バイト' + (v.type ? '・' + v.type : '') + '）'; if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return (v.constructor && v.constructor.name) + '（' + v.byteLength + ' バイト）'; if (v instanceof Date) return v.toISOString(); const j = JSON.stringify(v, (k, x) => x === undefined ? null : typeof x === 'bigint' ? String(x) : x); return j === undefined ? String(v) : j; } catch (e) { return String(v); } };
     // 保存してあるサイトの一覧と消去（hBrowser の「サイトのデータ」から使う）
     const hostIn = (og, c) => { try { return domMatch(new URL(og).hostname, c); } catch (e) { return false; } };
     wv.siteData = {
@@ -2675,22 +3273,27 @@
         });
         // 権限だけを変えたサイトも並べる（8.1）
         Object.keys(permRead()).forEach(og => { if (!out[og]) out[og] = { origin: og, local: 0, cookies: 0, server: 0 }; out[og].perms = Object.keys(permRead()[og] || {}).length; });
+        // IndexedDB（9.5）
+        const ic = idbCounts(); Object.keys(ic).forEach(og => { if (!out[og]) out[og] = { origin: og, local: 0, cookies: 0, server: 0 }; out[og].idb = ic[og]; });
         return Object.values(out);
       },
       // 中身（「サイトのデータ」の「見る」）
       detail: og => {
         const all = sdPath ? readSD() : stores, st = all[og] || {};
-        return { local: st.local || {}, cookies: st.cookies || {}, server: jarRead().filter(c => hostIn(og, c) || 'https://' + c.domain === og) };
+        const ent = idbGet(og), idb = Object.keys(ent.dbs).map(n => { const d = ent.dbs[n]; return { name: n, version: d.version, stores: Object.keys(d.stores).map(sn => { const x = d.stores[sn]; return { name: sn, count: x.recs.size, keyPath: x.keyPath, autoIncrement: x.autoIncrement, indexes: Object.keys(x.indexes), rows: Array.from(x.recs.values()).slice(0, 50).map(r => [idbPreview(r[0]), idbPreview(r[1])]) }; }) }; });
+        return { local: st.local || {}, cookies: st.cookies || {}, server: jarRead().filter(c => hostIn(og, c) || 'https://' + c.domain === og), idb };
       },
       clear: og => {
         const all = sdPath ? readSD() : {};
         (og ? [og] : Object.keys(Object.assign({}, all, stores)).filter(k => k.indexOf('__') !== 0)).forEach(k => { stores[k] = { local: {}, cookies: {} }; dirty.add(k); });
         flushSD();
         jarWrite(og ? jarRead().filter(c => !(hostIn(og, c) || 'https://' + c.domain === og)) : []);
+        (og ? [og] : Object.keys(idbCounts())).forEach(k => { const ent = idbGet(k); ent.dbs = {}; if (ent.path) idbFlush(ent); });
       }
     };
     const inject = (doc, base) => {
       const og = base ? originOf(base) : '';
+      idbBase = base || '';
       if (sdPath && !dirty.has(og)) { const saved = readSD()[og]; if (saved) stores[og] = { local: saved.local || {}, cookies: saved.cookies || {} }; } // ほかのウインドウで変わっていたら、その内容で
       const st = stores[og] || (stores[og] = { local: {}, cookies: {} });
       // document.cookie に見せるもの: ページが書いたもの + サーバーの cookie（HttpOnly でないもの。サーバーのほうを優先）
@@ -2707,7 +3310,7 @@
         if (!/<script[^>]*type\s*=\s*["']?importmap/i.test(doc)) pre = '<script type="importmap">' + JSON.stringify({ imports: { [og + '/']: px + og + '/' } }).replace(/</g, '\\u003c') + '</scr' + 'ipt>';
       }
       wv.devReady = true; // 開発者ツールが使えるページ（9.3）
-      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + js('(' + String(wvDev) + ')();') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvAgent) + ')();');
+      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + js('(' + String(wvDev) + ')();') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvIdb) + ')();') + js('(' + String(wvAgent) + ')();');
       doc = doc.replace(/<meta[^>]+http-equiv\s*=\s*["']?(content-security-policy|x-frame-options|refresh)[^>]*>/gi, '');
       return /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, x => x + inj) : inj + doc;
     };
@@ -2802,6 +3405,7 @@
       if (d.dev && typeof d.dev === 'object') { devIn(d.dev); return; }
       if (d.fetch && typeof d.fetch === 'object') { proxyFetch(d.fetch, e.source); return; }
       if (d.rpc && typeof d.rpc === 'object') { rpc(d.rpc, e.source); return; }
+      if (d.idb && typeof d.idb === 'object') { idbMsg(d.idb, e.source); return; }
       if (d.rtc && typeof d.rtc === 'object') { const r = caps.rtc[d.rtc.sid]; if (!r) return; if (d.rtc.answer) r.pc.setRemoteDescription(d.rtc.answer).catch(() => {}); if (typeof d.rtc.stop === 'number' && r.tracks[d.rtc.stop]) { r.tracks[d.rtc.stop].stop(); if (++r.stopped >= r.tracks.length) { r.pc.close(); delete caps.rtc[d.rtc.sid]; } } return; }
       if (d.midiSend && caps.midi) { const out = caps.midi.outputs.get(d.midiSend.id); if (out && Array.isArray(d.midiSend.data)) { try { out.send(d.midiSend.data, d.midiSend.ts); } catch (x) { /* 送れない */ } } return; }
       if (d.store === 'local' || d.store === 'cookie') { const og = originOf(wv.vurl || wv.url), st = stores[og] || (stores[og] = { local: {}, cookies: {} }); if (d.data && typeof d.data === 'object') { st[d.store === 'local' ? 'local' : 'cookies'] = d.data; saveSD(og); } return; }
@@ -2839,7 +3443,7 @@
       finally { fetching--; }
     };
     window.addEventListener('message', onMsg);
-    wv.destroy = () => { flushSD(); capsOff(); wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
+    wv.destroy = () => { flushSD(); Object.values(IDB_CACHE).forEach(ent => { if (ent.t) idbFlush(ent); }); capsOff(); wv.destroyed = true; seq++; window.removeEventListener('message', onMsg); el.remove(); };
     // ウインドウに入れたら、そのウインドウが閉じるときに一緒に片づける
     wv.attach = function (win, parentEl) {
       (parentEl || win.body).append(el);
