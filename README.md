@@ -4,6 +4,34 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 9.4.0 の新しいところ（HTUi SDK 5 Jupiter）
+
+- **HTUi SDK 5（Jupiter）: アプリを作るための部品を 45 個**: Windows フォームの「機能別のコントロール」を参考にした部品です（`/sys/components.js`）。`OS.ui.<名前>(opt)` で作って、`el` をウインドウに入れます
+  ```js
+  const g = OS.ui.DataGridView({ parent: win.body, columns: [{ name: 'name', text: '名前' }, { name: 'n', text: '数', type: 'number' }], rows: [{ name: 'a', n: 1 }], allowAdd: true });
+  const t = OS.ui.TextBox({ parent: win.body, placeholder: '名前', onenter(v) { … } });  t.text = 'こんにちは'; t.enabled = false;
+  const color = await OS.ui.ColorDialog({ color: '#1c71d8' });  // ダイアログは Promise（キャンセルは null）
+  ```
+  | 機能 | 部品 |
+  |---|---|
+  | データの表示 | DataGridView（編集・並べ替え・幅の変更・行の追加と削除・コピーと貼り付け・CSV） |
+  | データとナビゲーション | BindingSource・BindingNavigator（部品と `bind(source, 項目)` でつなぐ） |
+  | テキストの編集 | TextBox・RichTextBox（書式つき）・MaskedTextBox（`000-0000` などの形） |
+  | 情報の表示 | Label・LinkLabel・StatusStrip・ProgressBar |
+  | Web ページ | WebBrowser |
+  | リストから選ぶ | ListBox・CheckedListBox・ComboBox（打って絞り込み）・DomainUpDown・ListView（5 つの見せ方）・NumericUpDown・TreeView（開いたときに読み込める） |
+  | 画像 | PictureBox・ImageList |
+  | 値の設定 | CheckBox（3 つの状態）・RadioButton・RadioGroup・TrackBar |
+  | 日付 | DateTimePicker・MonthCalendar（範囲も選べる） |
+  | ダイアログ | ColorDialog・FontDialog・OpenFileDialog・SaveFileDialog・FolderBrowserDialog・PrintDialog・PrintPreviewDialog |
+  | メニュー | MenuStrip（Alt+文字・F10・ショートカット・子メニュー・チェック）・ContextMenuStrip |
+  | コマンド | Button・LinkLabel・NotifyIcon（通知領域のアイコンと吹き出し）・ToolStrip |
+  | ヘルプ | ToolTip・HelpProvider（F1） |
+  | まとめる | Panel・GroupBox・TabControl・SplitContainer・TableLayoutPanel・FlowLayoutPanel |
+  | オーディオ | SoundPlayer |
+  - どの部品もキーボードで使え（矢印・Home/End・Enter・Esc など）、ダークテーマにも合わせます
+  - HTUi Studio のリファレンスに SDK 5 の説明を足し、「部品の見本（SDK 5）」で全部の部品を動かして確かめられます（`OS.ui.showGallery()`）
+
 ## htmlOS 9.3.0 の新しいところ
 
 - **hBrowser に開発者ツール**: ツールバーのボタンか **F12**（Ctrl+Shift+J でコンソール、Ctrl+Shift+I で要素）で、ページの下に開きます。境目をドラッグすると高さを変えられます

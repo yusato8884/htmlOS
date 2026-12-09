@@ -148,6 +148,14 @@
     mine: '<circle cx="12" cy="13" r="5.5"/><path d="M12 4v3.5M12 18.5V21M3.5 13H6.5M17.5 13h3M6 7l2.1 2.1M18 7l-2.1 2.1M6 19l2.1-2.1M18 19l-2.1-2.1"/><circle cx="10" cy="11" r="1"/>',
     flag: '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>',
     drive: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M11 14h6"/>',
+    // 9.4（HTUi SDK 5 の部品）
+    left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>',
+    first: '<path d="M17 5l-7 7 7 7M7 5v14"/>', last: '<path d="M7 5l7 7-7 7M17 5v14"/>',
+    calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+    print: '<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><rect x="7" y="14" width="10" height="6"/>',
+    cut: '<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M8.2 15L18 4M15.8 15L6 4"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+        help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17v.01"/>',
     devtools: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8.5 12.5L6 15l2.5 2.5M11.5 17.5h5"/>', // 9.3: 開発者ツール
     ban: '<circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/>',
     code: '<path d="M9 4C6 4 7.5 10 4.5 12 7.5 14 6 20 9 20M15 4c3 0 1.5 6 4.5 8-3 2-1.5 8-4.5 8"/>',
@@ -1805,7 +1813,7 @@
     let pkgs = OS.safe || OS.imode ? [] : OS.pkg.list();
     const oldJs = OS.safe || OS.imode || !fs.isDir('/apps') ? 0 : fs.list('/apps').filter(n => n.endsWith('.js')).length;
     try { OS.build = (JSON.parse(store.get('meta')) || {}).build || BOOT.build || '?'; } catch (e) { OS.build = BOOT.build || '?'; }
-    const core = ['/sys/init.js', '/sys/ipc.js', '/sys/raid.js', '/sys/procfs.js', '/sys/fb.js', '/sys/cursor.js', '/sys/archive.js', '/sys/htapp.js', '/sys/snapshot.js', '/sys/office.js', '/sys/iwa.js', '/sys/jsh.js', '/sys/nano.js', '/sys/appicons.js', '/sys/htui.js', '/sys/hdm.js', '/sys/shells.js'];
+    const core = ['/sys/init.js', '/sys/ipc.js', '/sys/raid.js', '/sys/procfs.js', '/sys/fb.js', '/sys/cursor.js', '/sys/archive.js', '/sys/htapp.js', '/sys/snapshot.js', '/sys/office.js', '/sys/iwa.js', '/sys/jsh.js', '/sys/nano.js', '/sys/appicons.js', '/sys/htui.js', '/sys/components.js', '/sys/hdm.js', '/sys/shells.js'];
     const total = 3 + core.length + apps.length + pkgs.length + oldJs; let done = 0;
     const step = async (s, failed) => {
       if (OS.klog) OS.klog(s, failed ? 3 : 6); else (OS._klog = OS._klog || []).push({ t: Date.now(), msg: s, prio: failed ? 3 : 6 });

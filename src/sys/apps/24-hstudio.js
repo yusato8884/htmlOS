@@ -276,10 +276,16 @@
   };
 
   // ======================================================== リファレンス（WebView で表示する）
-  const REF = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>HTUi SDK 3.0 リファレンス</title><style>' +
+  const REF = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>HTUi SDK 5 リファレンス</title><style>' +
     'body{font:14px/1.6 system-ui,"Noto Sans JP",sans-serif;margin:0;padding:14px 16px;color:#24262b}h1{font-size:18px;margin:0 0 4px}h2{font-size:15px;margin:18px 0 4px;padding-top:8px;border-top:1px solid #ddd}' +
     'code,pre{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace}pre{background:#f3f3f6;border-radius:7px;padding:8px 10px;overflow:auto;margin:6px 0}p{margin:4px 0;color:#4b4f58}small{color:#888}a{color:#1c71d8}</style></head><body>' +
-    '<h1>HTUi SDK 4 (Mars)</h1><p><small>htmlOS 7.1 Polaris ・ HTUi Studio ' + S.version + '</small></p>' +
+    '<h1>HTUi SDK 5 (Jupiter)</h1><p><small>htmlOS 9.4 Canopus ・ HTUi Studio ' + S.version + '</small></p>' +
+    '<h2 id="jupiter">SDK 5（Jupiter）の部品</h2><p>Windows フォームの「機能別のコントロール」を参考にした部品です。<code>OS.ui.名前(opt)</code> で作り、<code>el</code> をウインドウに入れます（<code>parent: win.body</code> でも入ります）。左上の「部品の見本」で、動く見本を見られます。</p>' +
+    '<pre>const g = OS.ui.DataGridView({ parent: win.body, columns: [{ name: \'name\', text: \'名前\' }, { name: \'n\', text: \'数\', type: \'number\' }],\n  rows: [{ name: \'a\', n: 1 }], allowAdd: true, onchange(e) { … } });\nconst t = OS.ui.TextBox({ parent: win.body, placeholder: \'名前\', onenter(v) { … } });\nt.text = \'こんにちは\'; t.enabled = false; t.on(\'change\', f); t.dispose();\nconst c = await OS.ui.ColorDialog({ color: \'#1c71d8\' });   // ダイアログは Promise（キャンセルは null）</pre>' +
+    '<p>どの部品にも: <code>el</code>・<code>on(名前, f)</code>・<code>off</code>・<code>enabled</code>・<code>visible</code>・<code>focus()</code>・<code>dispose()</code>・<code>bind(BindingSource, 項目)</code>、opt に <code>parent・id・class・style・width・height・tooltip・on&lt;イベント&gt;</code></p>' +
+    '<pre>データの表示          DataGridView\nデータとナビゲーション BindingSource  BindingNavigator\nテキストの編集        TextBox  RichTextBox  MaskedTextBox\n情報の表示            Label  LinkLabel  StatusStrip  ProgressBar\nWeb ページ            WebBrowser\nリストから選ぶ        ListBox  CheckedListBox  ComboBox  DomainUpDown  ListView  NumericUpDown  TreeView\n画像                  PictureBox  ImageList\n値の設定              CheckBox  RadioButton  RadioGroup  TrackBar\n日付                  DateTimePicker  MonthCalendar\nダイアログ            ColorDialog  FontDialog  OpenFileDialog  SaveFileDialog  FolderBrowserDialog  PrintDialog  PrintPreviewDialog\nメニュー              MenuStrip  ContextMenuStrip\nコマンド              Button  LinkLabel  NotifyIcon  ToolStrip\nヘルプ                ToolTip  HelpProvider\nまとめる              Panel  GroupBox  TabControl  SplitContainer  TableLayoutPanel  FlowLayoutPanel\nオーディオ            SoundPlayer</pre>' +
+    '<p>主なもの: <code>MaskedTextBox({ mask: \'000-0000\' })</code>（0 数字・9 数字か空き・L 文字・A 英数字・&amp; なんでも）、<code>ListView({ view: \'details\'|\'largeIcon\'|\'smallIcon\'|\'list\'|\'tile\', columns, items })</code>、<code>TreeView({ nodes: [{ text, icon, children: [...] か async 関数 }] })</code>、<code>MenuStrip({ items: [{ text: \'ファイル(&amp;F)\', items: [{ text, shortcut: \'Ctrl+S\', checked, onclick }] }] })</code>、<code>SplitContainer({ orientation, split, panel1, panel2 })</code>、<code>NotifyIcon({ icon, text, items, onclick }).showBalloonTip(題, 本文)</code>。アイコンには htmlOS のアイコン名・画像の URL・ImageList のキーを書けます。</p>' +
+    '<h2>HTUi SDK 4 (Mars)</h2><p><small>htmlOS 7.1 Polaris ・ HTUi Studio ' + S.version + '</small></p>' +
     '<h2 id="mars">SDK 4（Mars）で増えたもの</h2><pre>htui.search(\'文字\')            検索（Alt+Space）を開く\nhtui.searchProviders.push({ id, name, find(q) { return [{ title, sub, icon, run() {} }] } })\nwin.snap(\'l3\' | \'c3\' | \'r3\' | \'l23\' | \'r23\')   3 分割・3 分の 2 に並べる\nhtui.snapAssist([\'right\'], [win])  空いた場所に入れるウィンドウを選ばせる\nconst s = tty.screen(); s.fixed(true); s.size()  → { cols, rows }\n  key() に alt・F1〜F12・click（row, col）・resize・改行入りの貼り付けが届く</pre>' +
     '<p>目次: <a href="#app">アプリ</a> ・ <a href="#win">ウインドウ</a> ・ <a href="#cap">キャプションボタン</a> ・ <a href="#wv">WebView</a> ・ <a href="#ui">ダイアログ</a> ・ <a href="#venus">部品</a> ・ <a href="#cmd">コマンド</a> ・ <a href="#de">デスクトップ環境</a></p>' +
     '<h2 id="app">アプリ</h2><pre>OS.registerApp({ id, name, icon, color, desc, launch(arg) { … return win; } })</pre><p>icon は htmlOS のアイコン名（grid, terminal, edit, globe, star, code …）。</p>' +
@@ -416,7 +422,8 @@
         if (tab === 'ref') {
           // リファレンスは WebView（HTUi SDK 3.0）で表示する
           if (!wv) wv = OS.htui.WebView({ label: 'リファレンス' });
-          insp.append(wv.el); wv.html(REF);
+          // 9.4: SDK 5 の部品は、見本を動かして確かめられる
+          insp.append(h('div', { class: 'toolbar' }, h('button', { class: 'tbtn', type: 'button', onclick: () => OS.ui.showGallery() }, OS.icon('grid', 16), h('span', null, '部品の見本（SDK 5）'))), wv.el); wv.html(REF);
           return;
         }
         insp.append(pane);
