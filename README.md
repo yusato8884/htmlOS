@@ -4,6 +4,14 @@
 
 **▶ 使ってみる: GitHub Pages で公開中**（このリポジトリの Pages の URL を開くと htmlOS i が起動し、「htmlOSを試す」か「インストール」を選べます）
 
+## htmlOS 9.5.1 の新しいところ
+
+- **hBrowser のプロキシモードで、X などのサイトで出ていたエラーを減らしました**
+  - ページから見た `parent` を、そのページ自身にしました。これまで `parent` は htmlOS（別のオリジン）だったので、`parent.navigator` を読んだり `parent.name` を変えたりするサイトで「Blocked a frame with origin "null"」の SecurityError が出ていました（web のサイトのときだけです。hFS の HTML からは、これまでどおり `parent.postMessage` でアプリに送れます）
+  - Service Worker と Cache Storage（`navigator.serviceWorker`・`caches`）は、プロキシモードでは使えないので「無いこと」にしました。読んだだけで SecurityError になっていたのが、サイトのほうで使わずに進むようになります
+  - プロキシが HTML の中の URL を書き換えたときに、`&amp;` が URL に残ってしまう（`…%26amp%3Bname=…` になって画像が読めない）のを、hBrowser の側で直すようにしました
+- `top` はブラウザが変えさせてくれないので、`top.navigator` などを触るサイトでは、まだエラーが出ることがあります。また、Google のログイン（One Tap など）はオリジンを確かめるので、プロキシモードでは使えません
+
 ## htmlOS 9.5.0 の新しいところ
 
 - **hBrowser のプロキシモードで IndexedDB が使えるように**: プロキシモードのページ（と hFS の HTML）は「どこのものでもない」オリジンで動くので、これまで `indexedDB.open()` が SecurityError になっていました。そのときは、ページの中で動く IndexedDB を代わりに用意します
@@ -626,4 +634,4 @@ python3 build.py
 
 7.4.x と 8.0.0 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-11-30〜12-01、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（8.0.0 で加えた壁紙・アバター・hStore・審査ツールは、すべてこのリポジトリのために新しく書いたものです）。
 
-8.1.x と 9.0〜9.5 も、SCANOSS の無料サーバー（OSSKB）が混雑していて（2026-12-08〜09、「at capacity」）スキャンできなかったため、SCANOSS では確認していません（9.x で加えた hOffice・.htapp・アイコンの絵・審査ツールの追加分・SDK 5 の部品・開発者ツール・IndexedDB は、すべてこのリポジトリのために新しく書いたものです）。
+8.1.x と 9.0〜9.5 も、SCANOSS の無料サーバー（OSSKB）が混雑していたり回数の制限に当たったりして（2026-12-08〜11、「at capacity」「Rate limit exceeded」）スキャンできなかったため、SCANOSS では確認していません（9.x で加えた hOffice・.htapp・アイコンの絵・審査ツールの追加分・SDK 5 の部品・開発者ツール・IndexedDB は、すべてこのリポジトリのために新しく書いたものです）。

@@ -1915,10 +1915,15 @@
   };
   htui.PERMS = PERMS;
   function wvCompat(C) {
-    var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
+    var HBP = window.parent; // hBrowser（9.5.1: ページから見える parent は自分になるので、先に覚えておく）
+    var send = function (m) { m.hbrowser = 1; try { HBP.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     var has = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
     // ---- alert（8.1.2）: このページ（サンドボックス）では出ないので、hBrowser のダイアログで出す（待たずに続ける）
     try { window.alert = function (m) { send({ alert: String(m === undefined ? '' : m).slice(0, 4000) }); }; } catch (e) { /* そのまま */ }
+    // ---- Service Worker と Cache Storage（9.5.1）: オリジンのないページでは、読んだだけで SecurityError になる。
+    //   無いことにして、サイトが（'serviceWorker' in navigator などで調べて）使わないようにする
+    try { void navigator.serviceWorker; } catch (e) { try { delete Navigator.prototype.serviceWorker; } catch (x) { /* そのまま */ } }
+    try { void window.caches; } catch (e) { try { delete window.caches; } catch (x) { /* そのまま */ } try { if ('caches' in window) delete Window.prototype.caches; } catch (x) { /* そのまま */ } }
     // ---- localStorage / sessionStorage
     function mkStorage(kind, init) {
       var data = {}, timer = 0;
@@ -2021,7 +2026,7 @@
     var pstate = function (k) { var v = perms[k]; return v === 'allow' ? 'granted' : v === 'block' ? 'denied' : 'prompt'; };
     var derr = function (m, n) { try { return new DOMException(m || '許可されていません', n || 'NotAllowedError'); } catch (e) { var x = new Error(m); x.name = n || 'NotAllowedError'; return x; } };
     window.addEventListener('message', function (e) {
-      var d = e.data; if (!d || e.source !== parent) return;
+      var d = e.data; if (!d || e.source !== HBP) return;
       if (d.hbRpc != null) { var w = rpcWait[d.hbRpc]; if (!w) return; delete rpcWait[d.hbRpc]; if (d.perms) perms = d.perms; if (d.error) w.rej(derr(d.error, d.name)); else w.res(d.result); return; }
       if (d.hbEvent) { (evs[d.hbEvent] || []).slice().forEach(function (f) { try { f(d); } catch (x) { /* ページの処理のエラー */ } }); }
     });
@@ -2120,7 +2125,7 @@
     // ---- fetch（親に頼む）
     var origFetch = window.fetch ? window.fetch.bind(window) : null, fseq = 0, waits = {};
     window.addEventListener('message', function (e) {
-      var d = e.data; if (!d || d.hbrowserFetch == null || e.source !== parent) return;
+      var d = e.data; if (!d || d.hbrowserFetch == null || e.source !== HBP) return;
       var w = waits[d.hbrowserFetch]; if (!w) return; delete waits[d.hbrowserFetch];
       if (d.error) { w.rej(new TypeError('Failed to fetch（' + d.error + '）')); return; }
       var st = d.status >= 200 && d.status <= 599 ? d.status : 200, nobody = st === 204 || st === 205 || st === 304;
@@ -2210,12 +2215,13 @@
   //   そのときは、ページの中で動く IndexedDB を用意する。中身はページを開いたときに hBrowser から受け取り、書き換えたら hBrowser に送って
   //   サイトごとに保存する（~/.config/hbrowser-idb/）。トランザクション・カーソル・インデックス・キーの範囲・バージョンの更新に対応
   function wvIdb() {
+    var HBP = window.parent; // hBrowser（9.5.1: ページから見える parent は自分になるので、先に覚えておく）
     // オリジンのないページ（プロキシモードと hFS のページ）では、本物はつかえないか、つかえても閉じると消えてしまう
     var need = false;
     try { need = self.origin === 'null'; } catch (e) { need = true; }
     if (!need) try { indexedDB.open; } catch (e) { need = true; }
     if (!need) return;
-    var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
+    var send = function (m) { m.hbrowser = 1; try { HBP.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     var clone = function (v) { return structuredClone(v); };
     var later = function (f) { setTimeout(f, 0); };
     function DOMErr(name, msg) { var e; try { e = new DOMException(msg || name, name); } catch (x) { e = new Error(msg || name); e.name = name; } return e; }
@@ -2313,7 +2319,7 @@
     // ---- データ（ページの中の写し）。dbs[name] = { version, stores: { name: { keyPath, autoIncrement, current, recs: [[k, v]…]（キーの順）, indexes: { name: { keyPath, unique, multiEntry } } } } }
     var dbs = {}, loaded = {}, waiting = {}, rid = 0, conns = [];
     window.addEventListener('message', function (e) {
-      var d = e.data; if (!d || e.source !== parent || d.hbrowserIdb == null) return;
+      var d = e.data; if (!d || e.source !== HBP || d.hbrowserIdb == null) return;
       var w = waiting[d.hbrowserIdb]; if (!w) return; delete waiting[d.hbrowserIdb]; w(d);
     });
     var ask = function (m) { return new Promise(function (res) { var id = ++rid; waiting[id] = res; m.id = id; send({ idb: m }); setTimeout(function () { if (waiting[id]) { delete waiting[id]; res({}); } }, 8000); }); };
@@ -2744,7 +2750,8 @@
   // 開発者ツール（9.3）: ページの中で動く小さなスクリプト。console と例外を親（hBrowser）に送り、親の頼みで式を評価し、DOM の木を返す
   //   オブジェクトは id で覚えておき、開いたときに中身を返す（DevTools と同じく、あとから開ける）
   function wvDev() {
-    var send = function (m) { try { parent.postMessage({ hbrowser: 1, dev: m }, '*'); } catch (e) { /* 親がいない */ } };
+    var HBP = window.parent; // hBrowser（9.5.1: ページから見える parent は自分になるので、先に覚えておく）
+    var send = function (m) { try { HBP.postMessage({ hbrowser: 1, dev: m }, '*'); } catch (e) { /* 親がいない */ } };
     var C = window.console || {}, orig = {}, refs = [], domRefs = [], groupLv = 0;
     var MAXREF = 5000;
     var keep = function (v) { refs.push(v); if (refs.length > MAXREF) refs[refs.length - MAXREF - 1] = undefined; return refs.length - 1; };
@@ -2887,7 +2894,7 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { send({ type: 'ready' }); }); else setTimeout(function () { send({ type: 'ready' }); }, 0);
     window.addEventListener('message', function (e) {
-      var d = e.data; if (!d || e.source !== parent || !d.hbDev) return;
+      var d = e.data; if (!d || e.source !== HBP || !d.hbDev) return;
       var q = d.hbDev, reply = function (m) { m.id = q.id; send(m); };
       if (q.op === 'eval') {
         var code = String(q.code || ''), r;
@@ -2908,8 +2915,9 @@
       else if (q.op === 'inspect') { var x = refs[q.ref]; window.$0 = x; reply({ type: 'result', ok: true, value: ser(x) }); }
     });
   }
-  function wvAgent() {
-    var send = function (m) { m.hbrowser = 1; try { parent.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
+  function wvAgent(asTop) {
+    var HBP = window.parent; // hBrowser（9.5.1: ページから見える parent は自分になるので、先に覚えておく）
+    var send = function (m) { m.hbrowser = 1; try { HBP.postMessage(m, '*'); } catch (e) { /* 親がいない */ } };
     // 7.4.3: リンクやフォームを、ページ自身が処理したとき（preventDefault を呼んだとき。React Router の <Link> など）は横取りしない。
     //   iframe が勝手に移動しないように先に止めておき、ページの処理が終わってから（setTimeout 0）、ページが止めていなければ hBrowser で開く
     var PD = Event.prototype.preventDefault;
@@ -2959,6 +2967,11 @@
     }
     var title = function () { send({ title: document.title || '' }); };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', title); else title();
+
+    // 9.5.1: ページからは、いちばん上のウインドウに見える（parent を自分に）。本物の parent は htmlOS（別のオリジン）なので、
+    //   parent.navigator や parent.name を触るサイト（X など）が SecurityError になっていた。top は変えられない（ブラウザが許さない）
+    //   web のサイト（http/https）のときだけ。hFS の HTML や html() の文字列は、これまでどおり parent.postMessage で onmessage に送れる
+    if (asTop) try { Object.defineProperty(window, 'parent', { configurable: true, enumerable: true, get: function () { return window; }, set: function () {} }); } catch (e) { /* 変えられない */ }
   }
   htui.WebView = function (o) {
     o = o || {};
@@ -3309,8 +3322,12 @@
         doc = doc.replace(/<script\b[^>]*\btype\s*=\s*["']?module["']?[^>]*>/gi, tag => tag.replace(/\bsrc\s*=\s*(["'])(.*?)\1/i, (x, q, src) => { try { return 'src=' + q + px + new URL(src.replace(/&amp;/g, '&'), base).href + q; } catch (e) { return x; } }));
         if (!/<script[^>]*type\s*=\s*["']?importmap/i.test(doc)) pre = '<script type="importmap">' + JSON.stringify({ imports: { [og + '/']: px + og + '/' } }).replace(/</g, '\\u003c') + '</scr' + 'ipt>';
       }
+      // 9.5.1: プロキシが HTML の中の URL を書き換えるとき、属性の &amp; をそのまま URL に入れてしまうことがある（…%26amp%3Bname=… になって画像が読めない）。直しておく
+      if (OS.net.list) OS.net.list().map(t => String(t).split('{')[0]).filter(px => /^https?:\/\/[^/]+\//i.test(px)).reduce((l, px) => l.concat([px, px.replace(/&/g, '&amp;')]), []).forEach(px => {
+        doc = doc.replace(new RegExp(px.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^"\'\\s<>]*', 'g'), m => m.replace(/%26amp%3B/gi, '%26'));
+      });
       wv.devReady = true; // 開発者ツールが使えるページ（9.3）
-      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + js('(' + String(wvDev) + ')();') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvIdb) + ')();') + js('(' + String(wvAgent) + ')();');
+      const inj = (base ? '<base href="' + wvEsc(base) + '">' : '') + js('(' + String(wvDev) + ')();') + pre + js('(' + String(wvCompat) + ')(' + JSON.stringify(C).replace(/</g, '\\u003c') + ');') + js('(' + String(wvIdb) + ')();') + js('(' + String(wvAgent) + ')(' + (base && /^https?:/i.test(base) ? 1 : 0) + ');');
       doc = doc.replace(/<meta[^>]+http-equiv\s*=\s*["']?(content-security-policy|x-frame-options|refresh)[^>]*>/gi, '');
       return /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, x => x + inj) : inj + doc;
     };
